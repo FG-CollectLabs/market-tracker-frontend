@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { fetchMTGSealedSets, fetchSealedProducts, MTG_SEALED_KINDS, SEALED_KIND_LABEL, type MTGSealedKind, type SealedProduct, type SealedSetChart } from "../lib/api";
+import { fetchMTGSealedSets, fetchSealedProducts, MTG_SEALED_KINDS, RB_SEALED_KINDS, SEALED_KIND_LABEL, type SealedKind, type SealedProduct, type SealedSetChart } from "../lib/api";
 import { Spinner } from "../components/Spinner";
 import { SEALED_COLORS, pct, usd } from "./SealedTimingPage";
 
@@ -26,25 +26,27 @@ function Line({ points, color, w = 260, h = 70 }: { points: { m: number; cents: 
   );
 }
 
-export default function MTGSealedPage() {
+// Riftbound sealed shares the page: its kinds, its own intro.
+export default function MTGSealedPage({ game = "mtg" }: { game?: "mtg" | "riftbound" }) {
+  const KINDS: SealedKind[] = game === "riftbound" ? RB_SEALED_KINDS : MTG_SEALED_KINDS;
   const [products, setProducts] = useState<SealedProduct[] | null>(null);
   const [sets, setSets] = useState<SealedSetChart[]>([]);
   const [err, setErr] = useState("");
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [show, setShow] = useState<Record<string, boolean>>(Object.fromEntries(MTG_SEALED_KINDS.map((k) => [k, true])));
+  const [show, setShow] = useState<Record<string, boolean>>(Object.fromEntries(KINDS.map((k) => [k, true])));
   useEffect(() => {
-    fetchSealedProducts("", "mtg").then((r) => setProducts(r.products)).catch((e) => setErr(String(e)));
-    fetchMTGSealedSets().then((r) => setSets(r.sets)).catch(() => { /* charts are optional */ });
-  }, []);
+    fetchSealedProducts("", game).then((r) => setProducts(r.products)).catch((e) => setErr(String(e)));
+    fetchMTGSealedSets(game).then((r) => setSets(r.sets)).catch(() => { /* charts are optional */ });
+  }, [game]);
 
   // sets (newest first) × kinds; a kind with several products (two omega
   // packs, say) shows the first and counts the rest
   const grid = useMemo(() => {
-    const by = new Map<string, { code: string; name: string; release: string | null; months: number | null; cells: Partial<Record<MTGSealedKind, SealedProduct[]>> }>();
+    const by = new Map<string, { code: string; name: string; release: string | null; months: number | null; cells: Partial<Record<SealedKind, SealedProduct[]>> }>();
     for (const p of products ?? []) {
       let row = by.get(p.set_code);
       if (!row) by.set(p.set_code, (row = { code: p.set_code, name: p.set_name, release: p.release_date, months: p.months_since_release, cells: {} }));
-      (row.cells[p.kind as MTGSealedKind] ??= []).push(p);
+      (row.cells[p.kind as SealedKind] ??= []).push(p);
     }
     return [...by.values()].sort((a, b) => (b.release ?? "").localeCompare(a.release ?? ""));
   }, [products]);
@@ -53,21 +55,28 @@ export default function MTGSealedPage() {
     for (const p of products ?? []) c[p.kind] = (c[p.kind] ?? 0) + 1;
     return c;
   }, [products]);
-  const kinds = MTG_SEALED_KINDS.filter((k) => show[k]);
+  const kinds = KINDS.filter((k) => show[k]);
   const charts = useMemo(() => new Map(sets.map((s) => [s.set_code, s])), [sets]);
 
   return (
     <div className="space-y-4 p-4">
       <header className="space-y-1">
-        <h1 className="text-lg font-semibold text-white">Magic sealed</h1>
+        <h1 className="text-lg font-semibold text-white">{game === "riftbound" ? "Riftbound sealed" : "Magic sealed"}</h1>
+        {game === "riftbound" ? (
+          <p className="max-w-4xl text-xs text-gray-400">
+            Every Riftbound set: booster displays, loose packs, vault bundles, Pre-Rift kits, box sets and special bundles, and champion / trial /
+            showdown decks, at today&apos;s PriceCharting price with the 12-month change. Open a set for each product&apos;s monthly chart.
+          </p>
+        ) : (
         <p className="max-w-4xl text-xs text-gray-400">
           Every Magic set with collector boosters (Throne of Eldraine onward): play and collector booster boxes, collector omega packs,
           play booster bundles and loose play / collector packs, at today&apos;s PriceCharting price with the 12-month change. Open a set for each product&apos;s monthly chart.
           Play boosters started with Murders at Karlov Manor (2024); earlier sets have collector boosters only here.
         </p>
+        )}
       </header>
       <div className="flex flex-wrap gap-2 text-xs">
-        {MTG_SEALED_KINDS.map((k) => (
+        {KINDS.map((k) => (
           <button key={k} onClick={() => setShow((s) => ({ ...s, [k]: !s[k] }))}
             className={`rounded border px-2 py-0.5 ${show[k] ? "border-gray-600 bg-gray-800 text-gray-100" : "border-gray-800 text-gray-500"}`}>
             <span style={{ color: SEALED_COLORS[k] }}>●</span> {SEALED_KIND_LABEL[k]} {counts[k] ?? 0}
@@ -76,7 +85,12 @@ export default function MTGSealedPage() {
       </div>
       {err && <p className="text-xs text-rose-400">{err}</p>}
       {!products && !err && <Spinner />}
-      {products && products.length === 0 && (
+      {products && products.length === 0 && game === "riftbound" && (
+        <p className="rounded-lg border border-gray-800 bg-gray-900 p-4 text-sm text-gray-400">
+          No Riftbound sealed products yet: run <code>import-sealed-riftbound</code> in the Ingest workflow (then it runs monthly on its own).
+        </p>
+      )}
+      {products && products.length === 0 && game !== "riftbound" && (
         <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 text-sm text-gray-400 space-y-1">
           <p>No Magic sealed products yet. They load from three jobs in the Ingest workflow, in order:</p>
           <ol className="list-decimal pl-5 text-xs">

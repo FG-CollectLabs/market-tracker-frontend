@@ -83,6 +83,7 @@ const NAV_RIFTBOUND: NavEntry[] = [
     label: "Analytics",
     items: [
       { to: "/rb/timing", label: "Timing", hint: "Buy windows card by card, and when each card type bottoms after release" },
+      { to: "/rb/sealed", label: "Sealed", hint: "Booster displays, packs, vault bundles, Pre-Rift kits, box sets and decks by set" },
       { to: "/rb/champions", label: "Champions", hint: "Champion tiers from what their chase cards sell for; editable" },
       { to: "/rb/analytics", label: "Prices & movers", hint: "Price by card type across sets, biggest moves" },
       { to: "/rb/pcg", label: "PCG grading", hint: "PCG grade odds and PCG vs PSA prices for Riftbound" },
@@ -272,6 +273,7 @@ export default function App() {
             <Route path="/rb/set/:code" element={<RiftboundSetPage />} />
             <Route path="/rb/analytics" element={<RiftboundAnalyticsPage />} />
             <Route path="/rb/timing" element={<RiftboundTimingPage />} />
+            <Route path="/rb/sealed" element={<MTGSealedPage game="riftbound" />} />
             <Route path="/rb/champions" element={<RiftboundChampionsPage />} />
             <Route path="/rb/pcg" element={<PcgPage game="riftbound" />} />
             <Route path="/pcg" element={<PcgPage game="pokemon" />} />
