@@ -4055,6 +4055,16 @@ export interface SealedSupplyRow {
 export function fetchSealedSupply(game = "pokemon"): Promise<{ products: SealedSupplyRow[]; last_refresh?: string; method: string }> {
   return get(`/v1/sealed/supply?game=${game}`);
 }
+// ---- distribution-price sheets (public store sheets, daily) ----
+export interface DistPriceRow {
+  source: string; tab: string; section: string; name: string; game: string; tier: "resale" | "deep" | "reprint" | string;
+  price_cents?: number; market_cents?: number; vs_market?: number; distributor?: string; available?: string; sheet_updated?: string;
+  seen_date: string; first_seen: string; first_price_cents?: number; product_id?: number; product_name?: string; set_name?: string;
+  kind?: string; release_date?: string; msrp_cents?: number; our_market_cents?: number; vs_msrp?: number;
+}
+export function fetchSealedDistribution(game = ""): Promise<{ rows: DistPriceRow[]; last_refresh?: string; deep_cutoff: number; method: string }> {
+  return get(`/v1/sealed/distribution${game ? `?game=${game}` : ""}`);
+}
 // ---- the sealed plan (recommended strategy) ----
 export interface StrategyTrigger {
   product_id: number; set_code: string; set_name: string; kind: SealedKind; class: string; name: string; pricecharting_url: string;
