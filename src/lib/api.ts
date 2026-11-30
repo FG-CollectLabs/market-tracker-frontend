@@ -4512,3 +4512,22 @@ export type CardBands = Partial<Record<BandTarget, Partial<Record<BandAxis, Cent
 export function fetchCenteringBands(displayKeys: string[]): Promise<{ bands: Record<string, CardBands>; defaults?: CardBands | null; error?: string }> {
   return postPublic(`/v1/centering/bands`, { display_keys: displayKeys });
 }
+
+// ---- graded pack EV ----
+export interface PackEVCard {
+  card_id: string; display_key: string; name: string; number: string; tier: string; packs_per_copy: number; packs_estimated?: boolean;
+  raw_cents?: number; raw_net_cents: number; psa_net_cents?: number; cgc_net_cents?: number; psa_gem_rate?: number; cgc_gem_rate?: number;
+  action: "grade_psa" | "grade_cgc" | "raw"; value_cents: number; per_pack_cents: number; raw_per_pack_cents: number;
+}
+export interface PackEVTier { tier: string; cards: number; cards_worth_grading: number; raw_per_pack_cents: number; per_pack_cents: number }
+export interface PackEVProduct {
+  product_id: number; name: string; kind: string; packs: number; market_cents?: number; msrp_cents?: number;
+  raw_ev_cents: number; net_raw_ev_cents: number; graded_ev_cents: number; graded_vs_market?: number;
+}
+export interface PackEV {
+  set: string; set_name: string; raw_per_pack_cents: number; net_raw_per_pack_cents: number; graded_per_pack_cents: number; grading_uplift?: number;
+  tiers: PackEVTier[]; products: PackEVProduct[]; cards: PackEVCard[]; cards_no_price: number; method: string; computed_at: string;
+}
+export function fetchPackEV(set: string): Promise<PackEV> {
+  return get(`/v1/analysis/pack-ev?set=${encodeURIComponent(set)}`);
+}
