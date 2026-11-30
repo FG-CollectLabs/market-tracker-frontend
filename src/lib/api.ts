@@ -4195,7 +4195,7 @@ export function addShop(name: string, domain: string, games: string[]): Promise<
 // ---- local game stores (admin only) ----
 export interface LocalStore {
   id: number; source: "wizards" | "manual" | string; name: string; address: string | null; website: string | null; distance_mi: number | null;
-  platform: string | null; is_premium: boolean; op_games: string[]; priority: number; op_discount: string | null; preorder_note: string | null;
+  platform: string | null; is_premium: boolean; op_games: string[]; site_games?: string[]; priority: number; op_discount: string | null; preorder_note: string | null;
   note: string | null; hidden: boolean; shop_key: string | null; shop_enabled?: boolean; first_seen: string; last_seen: string; updated_at: string;
 }
 export function fetchLocalStores(): Promise<{ stores: LocalStore[]; last_refresh?: string }> {

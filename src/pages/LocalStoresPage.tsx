@@ -49,6 +49,9 @@ function Row({ s, onSaved }: { s: LocalStore; onSaved: () => void }) {
             <label key={g} className="flex items-center gap-1">
               <input type="checkbox" checked={s.op_games.includes(g)} disabled={busy}
                 onChange={(e) => save({ op_games: e.target.checked ? [...s.op_games, g] : s.op_games.filter((x) => x !== g) })} />{l}
+              {!s.op_games.includes(g) && s.site_games?.includes(g) && (
+                <span className="rounded bg-sky-900/50 px-1 text-[10px] text-sky-300" title="Its home page mentions organized play for this game: tick it once confirmed">site</span>
+              )}
             </label>
           ))}
         </div>
@@ -112,6 +115,7 @@ export default function LocalStoresPage() {
   const [maxMi, setMaxMi] = useState(50);
   const [showHidden, setShowHidden] = useState(false);
   const [noChains, setNoChains] = useState(true);
+  const [plays, setPlays] = useState("");
 
   const load = useCallback(() => {
     setErr("");
@@ -122,9 +126,9 @@ export default function LocalStoresPage() {
   const shown = useMemo(() => {
     const ql = q.toLowerCase();
     return rows.filter((s) => (showHidden || !s.hidden) && (!plat || s.platform === plat) && (s.distance_mi == null || s.distance_mi <= maxMi)
-      && (!noChains || !/gamestop|best buy|eb games|target|walmart/i.test(s.name))
+      && (!plays || s.op_games.includes(plays) || (s.site_games ?? []).includes(plays)) && (!noChains || !/gamestop|best buy|eb games|target|walmart/i.test(s.name))
       && (!ql || `${s.name} ${s.address ?? ""} ${s.op_discount ?? ""} ${s.note ?? ""}`.toLowerCase().includes(ql)));
-  }, [rows, q, plat, maxMi, showHidden, noChains]);
+  }, [rows, q, plat, maxMi, showHidden, noChains, plays]);
   const plats = useMemo(() => [...new Set(rows.map((s) => s.platform).filter(Boolean) as string[])].sort(), [rows]);
   const known = rows.filter((s) => s.op_discount).length;
   const sel = "rounded border border-gray-700 bg-gray-900 px-2 py-1";
@@ -143,6 +147,7 @@ export default function LocalStoresPage() {
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="search" className={`${sel} w-48`} />
+        <select value={plays} onChange={(e) => setPlays(e.target.value)} className={sel} title="Runs organized play for (locator, your ticks, or its site mentions it)"><option value="">plays any game</option>{Object.entries(GAMES).map(([g, l]) => <option key={g} value={g}>plays {l}</option>)}</select>
         <select value={plat} onChange={(e) => setPlat(e.target.value)} className={sel}><option value="">every platform</option>{plats.map((p) => <option key={p} value={p}>{p}</option>)}</select>
         <select value={maxMi} onChange={(e) => setMaxMi(+e.target.value)} className={sel}>{[10, 20, 30, 50, 100].map((m) => <option key={m} value={m}>within {m} mi</option>)}</select>
         <label className="flex items-center gap-1 text-xs text-gray-400"><input type="checkbox" checked={noChains} onChange={(e) => setNoChains(e.target.checked)} /> hide chains</label>
