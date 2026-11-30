@@ -4055,6 +4055,27 @@ export interface SealedSupplyRow {
 export function fetchSealedSupply(game = "pokemon"): Promise<{ products: SealedSupplyRow[]; last_refresh?: string; method: string }> {
   return get(`/v1/sealed/supply?game=${game}`);
 }
+// ---- rejected vs homerun sealed products ----
+export interface RejProduct {
+  product_id: number; set_code: string; set_name: string; name: string; release: string; class: string; msrp_cents: number;
+  low_mult: number; low_month: number; peak_mult: number; end_mult?: number; now_mult?: number; yearly_to_now?: number; vs_market_to_now?: number;
+  reprinted: boolean; reprint_month?: number; reprint_confirmed: boolean; ret_24?: number; ret_36?: number; ret_48?: number;
+}
+export interface RejClass {
+  class: string; products: number; reprinted: number; reprint_share?: number; reprint_month_median?: number;
+  ret_24: SealedRet; ret_36: SealedRet; ret_48: SealedRet; now_mult: SealedRet; yearly_to_now: SealedRet; vs_market_to_now: SealedRet;
+}
+export interface RejDip {
+  product_id: number; set_name: string; name: string; signal_month: string; status: string; peak_cents: number; trough_cents: number; drawdown: number;
+  from_peak_24?: number; from_trough_24?: number; from_peak_36?: number; from_trough_36?: number;
+}
+export interface RejectionAnalysis {
+  kind: string; dist: number; hot: number; window: number; classes: RejClass[]; products: RejProduct[]; skipped: number; method: string;
+  homerun_reprints: { events: RejDip[]; from_peak_24: SealedRet; from_trough_24: SealedRet; from_peak_36: SealedRet; from_trough_36: SealedRet };
+}
+export function fetchRejection(kind: string, dist: number, hot: number, window: number): Promise<RejectionAnalysis> {
+  return get(`/v1/sealed/analysis/rejection?kind=${kind}&dist=${dist}&hot=${hot}&window=${window}`);
+}
 // ---- distribution-price sheets (public store sheets, daily) ----
 export interface DistPriceRow {
   source: string; tab: string; section: string; name: string; game: string; tier: "resale" | "deep" | "reprint" | string;
