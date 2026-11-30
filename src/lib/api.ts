@@ -4171,6 +4171,22 @@ export function addShop(name: string, domain: string, games: string[]): Promise<
   return adminFetch(`/v1/admin/shops`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, domain, games }) });
 }
 
+// ---- local game stores (admin only) ----
+export interface LocalStore {
+  id: number; source: "wizards" | "manual" | string; name: string; address: string | null; website: string | null; distance_mi: number | null;
+  platform: string | null; is_premium: boolean; op_games: string[]; priority: number; op_discount: string | null; preorder_note: string | null;
+  note: string | null; hidden: boolean; shop_key: string | null; shop_enabled?: boolean; first_seen: string; last_seen: string; updated_at: string;
+}
+export function fetchLocalStores(): Promise<{ stores: LocalStore[]; last_refresh?: string }> {
+  return adminFetch(`/v1/admin/local-stores`);
+}
+export function updateLocalStore(id: number, patch: Partial<{ priority: number; op_discount: string; preorder_note: string; note: string; hidden: boolean; shop_key: string; op_games: string[] }>): Promise<{ ok: boolean }> {
+  return adminFetch(`/v1/admin/local-stores/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+}
+export function addLocalStore(f: { name: string; website?: string; address?: string; distance_mi?: number; op_games?: string[] }): Promise<{ ok: boolean; id: number; platform: string }> {
+  return adminFetch(`/v1/admin/local-stores`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
+}
+
 // ---- Sealed backtests ------------------------------------------------------------
 
 export type SealedRuleKind = "schedule" | "hype" | "dip" | "portfolio";
