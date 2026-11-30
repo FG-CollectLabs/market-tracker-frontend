@@ -4044,6 +4044,17 @@ export interface WatchReturns {
   // the projected low between now and the sale (history path)
   low_month?: string; low_cents?: number; low_p25_cents?: number; drop_to_low_pct?: number; offer_vs_low_pct?: number; irr_at_low?: number | null;
 }
+// ---- sealed supply and demand (TCGplayer) ----
+export interface SealedSupplyRow {
+  product_id: number; set_code: string; set_name: string; kind: string; name: string; release_date?: string; tcgplayer_product_id: number;
+  snapshot_date: string; units: number; listings: number; sellers: number; custom_listings: number; low_cents?: number; p10_cents?: number;
+  market_cents?: number; sold_7d: number; sold_30d: number; daily_sold_30d: number; days_of_supply?: number; sell_through_30d?: number;
+  units_change_7d?: number; new_listings_7d: number; gone_listings_7d: number; relisted_7d: number; relist_rate_7d?: number;
+  sold_trend_4w?: number; sold_last_4w: number; sold_prior_4w: number;
+}
+export function fetchSealedSupply(game = "pokemon"): Promise<{ products: SealedSupplyRow[]; last_refresh?: string; method: string }> {
+  return get(`/v1/sealed/supply?game=${game}`);
+}
 // ---- the sealed plan (recommended strategy) ----
 export interface StrategyTrigger {
   product_id: number; set_code: string; set_name: string; kind: SealedKind; class: string; name: string; pricecharting_url: string;
