@@ -16,6 +16,7 @@ export const SEALED_COLORS: Record<SealedKind, string> = {
   blister: "#94a3b8", build_battle: "#e879f9",
   mtg_play_box: "#34d399", mtg_collector_box: "#f472b6", mtg_collector_omega: "#fbbf24", mtg_bundle: "#818cf8",
   mtg_play_pack: "#60a5fa", mtg_collector_pack: "#c084fc",
+  rb_booster_box: "#34d399", rb_booster_pack: "#60a5fa", rb_vault_bundle: "#fbbf24", rb_prerift_kit: "#f472b6", rb_box_set: "#c084fc", rb_deck: "#94a3b8",
 };
 const HOLDS = ["12", "24", "36"];
 export const pct = (v: number | null | undefined, digits = 0) => (v == null ? "–" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(digits)}%`);
