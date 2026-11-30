@@ -31,6 +31,7 @@ import WatchlistPage from "./pages/WatchlistPage";
 import AutomationPage from "./pages/AutomationPage";
 import SealedTodoPage from "./pages/SealedTodoPage";
 import SealedTimingPage from "./pages/SealedTimingPage";
+import SealedSupplyPage from "./pages/SealedSupplyPage";
 import SealedReprintsPage from "./pages/SealedReprintsPage";
 import PackEVPage from "./pages/PackEVPage";
 import SealedBacktestPage from "./pages/SealedBacktestPage";
@@ -162,6 +163,7 @@ const NAV: NavEntry[] = [
       { section: SINGLES, to: "/auction-timing", label: "Auction timing", hint: "When to put graded copies into the Fanatics weekly auction: crowding, surges, our copies scored" },
       { section: SEALED, to: "/sealed/timing", label: "Sealed timing", hint: "Priority buys, best plays after release and after a reprint, set-by-set data" },
       { section: SEALED, to: "/sealed/reprints", label: "Sealed reprints", hint: "Each set's price drops (reprints / waves) to confirm" },
+      { section: SEALED, to: "/sealed/supply", label: "Supply & demand", hint: "TCGplayer units listed, units sold, days of supply, sell-through and relisting per product" },
       { section: SEALED, to: "/sealed/backtest", label: "Sealed backtests", hint: "Mechanical buying rules replayed over every set's chart" },
       { section: SEALED, to: "/sealed/pack-ev", label: "Graded pack EV", hint: "What a pack and each product of a set is worth when hits are graded if it pays" },
     ],
@@ -284,6 +286,7 @@ export default function App() {
             <Route path="/sealed" element={<SealedTodoPage />} />
             <Route path="/sealed/timing" element={<SealedTimingPage />} />
             <Route path="/sealed/reprints" element={<SealedReprintsPage />} />
+            <Route path="/sealed/supply" element={<SealedSupplyPage />} />
             <Route path="/sealed/backtest" element={<SealedBacktestPage />} />
             <Route path="/sealed/pack-ev" element={<PackEVPage />} />
             <Route path="/auction-timing" element={<AuctionTimingPage />} />
