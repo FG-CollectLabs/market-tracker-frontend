@@ -4213,6 +4213,21 @@ export function addLocalStore(f: { name: string; website?: string; address?: str
   return adminFetch(`/v1/admin/local-stores`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
 }
 
+// ---- big-box store snapshots (admin only) ----
+export interface BigBoxItemIn { id: string; name: string; url: string; price: number; text: string }
+export interface BigBoxItem {
+  sku: string; name: string; url?: string; game?: string; price_cents?: number; regular_cents?: number; stock?: number; stock_text?: string;
+  clearance: boolean; open_box: boolean; product_id?: number; product_name?: string; set_name?: string; kind?: string; market_cents?: number;
+  msrp_cents?: number; vs_market?: number; vs_msrp?: number; prev_price_cents?: number; prev_at?: string; prev_stock?: number; new: boolean; firesale: boolean;
+}
+export interface BigBoxSnapshot { id: number; retailer: string; store?: string; game?: string; page_url?: string; taken_at: string; prev_taken_at?: string; items: BigBoxItem[] }
+export function postBigBoxSnapshot(body: { retailer: string; store: string; page_url: string; items: BigBoxItemIn[] }): Promise<{ ok: boolean; snapshot_id: number; items: number; matched: number; game: string }> {
+  return adminFetch(`/v1/admin/bigbox/snapshots`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+export function fetchBigBox(retailer = "microcenter"): Promise<{ snapshots: BigBoxSnapshot[]; method: string }> {
+  return adminFetch(`/v1/admin/bigbox?retailer=${retailer}`);
+}
+
 // ---- Sealed backtests ------------------------------------------------------------
 
 export type SealedRuleKind = "schedule" | "hype" | "dip" | "portfolio";
