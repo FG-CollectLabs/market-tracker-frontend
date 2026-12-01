@@ -111,6 +111,7 @@ export default function BigBoxPage() {
   const linkRef = useRef<HTMLAnchorElement>(null);
   const posting = useRef(false);
 
+  const [retry, setRetry] = useState(0);
   const load = useCallback(() => fetchBigBox().then((r) => { setSnaps(r.snapshots); setMethod(r.method); }).catch((e) => setErr(String(e))).finally(() => setLoading(false)), []);
 
   // React won't render a javascript: href; set it on the element
@@ -136,13 +137,13 @@ export default function BigBoxPage() {
         try { sessionStorage.removeItem("bigbox_pending"); } catch { /* storage blocked */ }
         setMsg(`Snapshot saved: ${r.items} products, ${r.matched} matched to the catalog${r.game ? ` (${GAME[r.game] ?? r.game})` : ""}.`);
       } catch (e) {
-        setErr(`Couldn't save the snapshot (${String(e)}). Sign in and reload this page to send it again.`);
+        setErr(`Couldn't save the snapshot (${String(e)}). Sign in if needed, then press Send again.`);
       } finally {
         posting.current = false;
         load();
       }
     })();
-  }, [loc.search, nav, load]);
+  }, [loc.search, nav, load, retry]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-5 px-4 py-6 text-sm text-gray-200">
@@ -161,6 +162,7 @@ export default function BigBoxPage() {
       </div>
       {msg && <p className="text-xs text-emerald-300">{msg}</p>}
       {err && <ErrorMsg msg={err} />}
+      {err && <button onClick={() => { setErr(""); setRetry((n) => n + 1); }} className="rounded bg-indigo-600 px-2 py-1 text-xs text-white">Send again</button>}
       {method && <p className="max-w-3xl text-[11px] text-gray-500">{method}</p>}
       {!loading && snaps.length === 0 && !err && <p className="text-gray-500">No snapshots yet.</p>}
       {snaps.map((s) => <Snapshot key={s.id} s={s} />)}
