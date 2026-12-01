@@ -35,6 +35,7 @@ import SealedSupplyPage from "./pages/SealedSupplyPage";
 import SealedDistributionPage from "./pages/SealedDistributionPage";
 import LocalStoresPage from "./pages/LocalStoresPage";
 import SealedRejectionPage from "./pages/SealedRejectionPage";
+import BigBoxPage from "./pages/BigBoxPage";
 import SealedReprintsPage from "./pages/SealedReprintsPage";
 import PackEVPage from "./pages/PackEVPage";
 import SealedBacktestPage from "./pages/SealedBacktestPage";
@@ -170,6 +171,7 @@ const NAV: NavEntry[] = [
       { section: SEALED, to: "/sealed/supply", label: "Supply & demand", hint: "TCGplayer units listed, units sold, days of supply, sell-through and relisting per product" },
       { section: SEALED, to: "/sealed/rejection", label: "Rejected vs homerun", hint: "Products the market rejected early (at or under distribution) vs homeruns: reprints and returns since" },
       { section: SEALED, to: "/sealed/distribution", label: "Distribution prices", hint: "Store sheets: resale near market, deep under market (distribution-like), reprint backorders" },
+      { section: SEALED, to: "/sealed/bigbox", label: "Big-box stock", hint: "Micro Center shelf (via bookmarklet): what's in stock, how far under market, firesales" },
       { section: SEALED, to: "/sealed/local-stores", label: "Local stores", hint: "Organized-play stores near home: player discounts, preorder terms, which to build a relationship with" },
       { section: SEALED, to: "/sealed/backtest", label: "Sealed backtests", hint: "Mechanical buying rules replayed over every set's chart" },
       { section: SEALED, to: "/sealed/pack-ev", label: "Graded pack EV", hint: "What a pack and each product of a set is worth when hits are graded if it pays" },
@@ -298,6 +300,7 @@ export default function App() {
             <Route path="/sealed/distribution" element={<SealedDistributionPage />} />
             <Route path="/sealed/local-stores" element={<LocalStoresPage />} />
             <Route path="/sealed/rejection" element={<SealedRejectionPage />} />
+            <Route path="/sealed/bigbox" element={<BigBoxPage />} />
             <Route path="/sealed/backtest" element={<SealedBacktestPage />} />
             <Route path="/sealed/pack-ev" element={<PackEVPage />} />
             <Route path="/auction-timing" element={<AuctionTimingPage />} />
