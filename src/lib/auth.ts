@@ -48,6 +48,10 @@ function firebaseAuth(): Promise<Auth | null> {
       user = u;
       notify();
     });
+    // A fresh tab restores the signed-in user asynchronously: wait for it,
+    // or the first admin call goes out without a token (401).
+    await auth.authStateReady();
+    user = auth.currentUser;
     return auth;
   })();
   return authPromise;
