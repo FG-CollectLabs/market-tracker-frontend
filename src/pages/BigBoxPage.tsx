@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { fetchBigBox, postBigBoxSnapshot, type BigBoxItem, type BigBoxItemIn, type BigBoxSnapshot } from "../lib/api";
+import { fetchBigBox, postBigBoxSnapshot, rematchBigBox, type BigBoxItem, type BigBoxItemIn, type BigBoxSnapshot } from "../lib/api";
 import { Spinner, ErrorMsg } from "../components/Spinner";
 import { usd } from "./SealedTimingPage";
 
@@ -39,7 +39,7 @@ function Snapshot({ s }: { s: BigBoxSnapshot }) {
   const [onlyStock, setOnlyStock] = useState(true);
   const [onlyMatched, setOnlyMatched] = useState(false);
   const items = useMemo(() => {
-    const xs = s.items.filter((x) => (!onlyStock || x.stock == null || x.stock > 0) && (!onlyMatched || x.product_id));
+    const xs = s.items.filter((x) => (!onlyStock || x.stock == null || x.stock > 0) && (!onlyMatched || x.market_cents != null));
     const v = (x: BigBoxItem) => x.vs_market ?? 9;
     return xs.sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) : sort === "stock" ? (b.stock ?? -1) - (a.stock ?? -1) : v(a) - v(b));
   }, [s.items, sort, onlyStock, onlyMatched]);
@@ -58,14 +58,14 @@ function Snapshot({ s }: { s: BigBoxSnapshot }) {
           <option value="vs">most under market</option><option value="stock">most in stock</option><option value="name">name</option>
         </select>
         <label className="flex items-center gap-1"><input type="checkbox" checked={onlyStock} onChange={(e) => setOnlyStock(e.target.checked)} /> in stock only</label>
-        <label className="flex items-center gap-1"><input type="checkbox" checked={onlyMatched} onChange={(e) => setOnlyMatched(e.target.checked)} /> matched to the catalog only</label>
+        <label className="flex items-center gap-1"><input type="checkbox" checked={onlyMatched} onChange={(e) => setOnlyMatched(e.target.checked)} /> with a market price only</label>
       </div>
       <div className="overflow-x-auto rounded border border-gray-800">
         <table className="w-full text-xs">
           <thead className="text-left text-gray-400"><tr>
             <th className="px-3 py-1.5">Product</th>
             <th className="px-2 text-right">Price</th>
-            <th className="px-2 text-right" title="Latest PriceCharting month for the matched catalog product">Market</th>
+            <th className="px-2 text-right" title="TCGplayer's market price for the matched TCGplayer product, else the latest PriceCharting month">Market</th>
             <th className="px-2 text-right">vs market</th>
             <th className="px-2 text-right" title="vs the product's launch MSRP">vs MSRP</th>
             <th className="px-2 text-right">Stock</th>
@@ -81,10 +81,17 @@ function Snapshot({ s }: { s: BigBoxSnapshot }) {
                   {x.open_box && <span className="rounded bg-gray-800 px-1 text-[10px] text-gray-300">open box</span>}
                   {x.new && <span className="rounded bg-sky-900/60 px-1 text-[10px] text-sky-200">new</span>}
                 </div>
-                <div className="text-[10px] text-gray-500">{x.product_name ? `${x.set_name} · ${x.product_name}` : "not matched to the catalog"}</div>
+                <div className="text-[10px] text-gray-500">
+                  {x.tcgplayer_product_id
+                    ? <a href={`https://www.tcgplayer.com/product/${x.tcgplayer_product_id}`} target="_blank" rel="noreferrer" className="hover:text-indigo-300" title={`TCGplayer product ${x.tcgplayer_product_id}`}>TCGplayer: {x.tcgplayer_name}</a>
+                    : x.product_name ? `${x.set_name} · ${x.product_name}` : "not matched"}
+                </div>
               </td>
               <td className="px-2 text-right tabular-nums">{x.price_cents != null ? usd(x.price_cents) : "–"}{x.regular_cents && <div className="text-[10px] text-gray-500 line-through">{usd(x.regular_cents)}</div>}</td>
-              <td className="px-2 text-right tabular-nums text-gray-300">{x.market_cents != null ? usd(x.market_cents) : "–"}</td>
+              <td className="px-2 text-right tabular-nums text-gray-300" title={[x.tcgplayer_market_cents != null && `TCGplayer market ${usd(x.tcgplayer_market_cents)}`, x.tcgplayer_low_cents != null && `TCGplayer low ${usd(x.tcgplayer_low_cents)}`, x.pricecharting_cents != null && `PriceCharting ${usd(x.pricecharting_cents)}`].filter(Boolean).join(" · ")}>
+                {x.market_cents != null ? usd(x.market_cents) : "–"}
+                {x.market_from && <div className="text-[10px] text-gray-500">{x.market_from === "tcgplayer" ? "TCGplayer" : "PriceCharting"}</div>}
+              </td>
               <td className={`px-2 text-right tabular-nums ${tone(x.vs_market)}`}>{pct(x.vs_market)}</td>
               <td className="px-2 text-right tabular-nums text-gray-400" title={x.msrp_cents ? `MSRP ${usd(x.msrp_cents)}` : ""}>{pct(x.vs_msrp)}</td>
               <td className={`px-2 text-right ${x.stock === 0 ? "text-rose-400" : "text-gray-300"}`}>{x.stock != null ? (x.stock === 0 ? "sold out" : x.stock) : x.stock_text ?? "–"}</td>
@@ -135,7 +142,7 @@ export default function BigBoxPage() {
         setMsg(`Sending ${p.i.length} products…`);
         const r = await postBigBoxSnapshot({ retailer: p.r, store: p.s, page_url: p.u, items: p.i });
         try { sessionStorage.removeItem("bigbox_pending"); } catch { /* storage blocked */ }
-        setMsg(`Snapshot saved: ${r.items} products, ${r.matched} matched to the catalog${r.game ? ` (${GAME[r.game] ?? r.game})` : ""}.`);
+        setMsg(`Snapshot saved: ${r.items} products, ${r.tcgplayer_matched ?? 0} matched to TCGplayer, ${r.matched} to the catalog${r.game ? ` (${GAME[r.game] ?? r.game})` : ""}.`);
       } catch (e) {
         setErr(`Couldn't save the snapshot (${String(e)}). Sign in if needed, then press Send again.`);
       } finally {
@@ -160,6 +167,13 @@ export default function BigBoxPage() {
           <li>Click the bookmark. This page opens, saves the snapshot and shows what&apos;s under market. Do each game; repeat any time for a fresh read (prices and stock are compared with the last one).</li>
         </ol>
       </div>
+      {snaps.length > 0 && (
+        <button className="rounded border border-gray-700 px-2 py-1 text-xs text-gray-300 hover:bg-gray-800" onClick={async () => {
+          setMsg("Matching every item again (catalog + TCGplayer)…"); setErr("");
+          try { const r = await rematchBigBox(); setMsg(`Re-matched ${r.items} items: ${r.tcgplayer_matched} to TCGplayer, ${r.catalog_matched} to the catalog.`); load(); }
+          catch (e) { setErr(String(e)); }
+        }} title="Match every stored item again: the catalog and TCGplayer, at today's TCGplayer market">Re-match all</button>
+      )}
       {msg && <p className="text-xs text-emerald-300">{msg}</p>}
       {err && <ErrorMsg msg={err} />}
       {err && <button onClick={() => { setErr(""); setRetry((n) => n + 1); }} className="rounded bg-indigo-600 px-2 py-1 text-xs text-white">Send again</button>}
