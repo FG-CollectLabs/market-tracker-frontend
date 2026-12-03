@@ -4363,6 +4363,31 @@ export interface BidMarketCell {
   clear_median?: number; clear_p75?: number; max_median?: number; grade_median?: number;
 }
 export interface BidMarket { cells: BidMarketCell[]; rows: BidMarketRow[]; unpriced: number; bands: string[]; method: string }
+// ---- won copies after the win: gradable on arrival, grades vs odds at bid ----
+export type OutcomeStage = "awaiting" | "gradable" | "not_gradable" | "submitted" | "graded";
+export interface OutcomeCopy {
+  listing_id: string; display_key?: string; card_name?: string; set_code?: string; title: string; url?: string; seller?: string;
+  won_at?: string; paid_cents?: number; raw_market_cents?: number; band?: string; p10_at_bid?: number; gem_rate_at_bid?: number; ev_source?: string;
+  stage: OutcomeStage; in_hand?: string; in_hand_at?: string; in_hand_p10?: number; defects?: { type: string; visible_in_listing?: string }[];
+  grader?: string; grade?: string; graded_at?: string; days_to_grade?: number; ten?: boolean;
+}
+export interface OutcomeSummary {
+  won: number; received: number; awaiting: number; gradable: number; not_gradable: number; gradable_rate?: number; submitted: number;
+  graded: number; psa_graded: number; psa_tens: number; psa_ten_rate?: number; expected_p10?: number; expected_gem_rate?: number;
+  brier_p10?: number; brier_gem_rate?: number; median_days_to_grade?: number;
+}
+export interface CalBucket { bucket: string; n: number; tens: number; actual?: number; mean_p10?: number; mean_gem_rate?: number }
+export interface OutcomeBand {
+  band: string; won: number; received: number; gradable: number; gradable_rate?: number; psa_graded: number; tens: number;
+  ten_rate?: number; expected_p10?: number; expected_gem_rate?: number;
+}
+export interface AcqOutcomes {
+  months: number; summary: OutcomeSummary; calibration: CalBucket[]; by_band: OutcomeBand[]; grades: { grader: string; grade: string; n: number }[];
+  copies: OutcomeCopy[]; method: string;
+}
+export function fetchAcqOutcomes(months = 24): Promise<AcqOutcomes> {
+  return adminFetch(`/v1/acquisitions/outcomes?months=${months}`);
+}
 export function fetchBidMarket(days = 365): Promise<BidMarket> {
   return adminFetch(`/v1/admin/watch-hits/price-vs-market?days=${days}`);
 }
