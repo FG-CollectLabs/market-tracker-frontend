@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { fetchBids, saveBidResult, type BidRow, type BidStage, type BidStats } from "../lib/api";
 import { Spinner, ErrorMsg } from "./Spinner";
-import BidAccuracy from "./BidAccuracy";
-import BidPriceVsMarket from "./BidPriceVsMarket";
 
 // Every bid and what came of it: report won / lost, check the copy in hand,
 // record its grade and its sale. The totals compare what happened with what
@@ -68,9 +66,10 @@ export default function BidsResults() {
         <Tile label="ROI (sold)" value={pc(s.roi)} sub="profit ÷ paid + grading" />
       </div>
 
-      <BidPriceVsMarket />
-
-      <BidAccuracy />
+      <p className="text-xs text-gray-500">
+        How the bidding went against market, and what the copies turned out to be: <Link to="/performance/bidding" className="text-indigo-300 hover:text-indigo-200">Bidding performance</Link>
+        {" · "}<Link to="/performance/outcomes" className="text-indigo-300 hover:text-indigo-200">Gradability &amp; grades</Link>
+      </p>
 
       <div className="flex flex-wrap items-end gap-1 border-b border-gray-800">
         {TABS.map(([k, l, st]) => (
@@ -103,7 +102,7 @@ export default function BidsResults() {
   );
 }
 
-function Tile({ label, value, sub, tone }: { label: string; value: string; sub: string; tone?: "good" | "bad" }) {
+export function Tile({ label, value, sub, tone }: { label: string; value: string; sub: string; tone?: "good" | "bad" }) {
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-3">
       <div className="text-[11px] text-gray-500">{label}</div>

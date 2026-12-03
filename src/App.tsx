@@ -36,6 +36,8 @@ import SealedDistributionPage from "./pages/SealedDistributionPage";
 import LocalStoresPage from "./pages/LocalStoresPage";
 import SealedRejectionPage from "./pages/SealedRejectionPage";
 import BigBoxPage from "./pages/BigBoxPage";
+import PerfBiddingPage from "./pages/PerfBiddingPage";
+import PerfOutcomesPage from "./pages/PerfOutcomesPage";
 import SealedReprintsPage from "./pages/SealedReprintsPage";
 import PackEVPage from "./pages/PackEVPage";
 import SealedBacktestPage from "./pages/SealedBacktestPage";
@@ -56,6 +58,7 @@ type NavItem = { to: string; label: string; hint: string; section?: string };
 type NavEntry = { label: string; to?: string; items?: NavItem[] };
 const SINGLES = "Singles & graded";
 const SEALED = "Sealed";
+const PERFORMANCE = "Performance";
 type Game = "pokemon" | "riftbound" | "mtg";
 
 const SHARED: NavEntry[] = [
@@ -166,6 +169,8 @@ const NAV: NavEntry[] = [
       { section: SINGLES, to: "/pcg", label: "PCG grading", hint: "PCG grade odds and PCG vs PSA prices: when PCG pays" },
       { section: SINGLES, to: "/channels", label: "Sell channels", hint: "What cards sell for by platform and consigner" },
       { section: SINGLES, to: "/auction-timing", label: "Auction timing", hint: "When to put graded copies into the Fanatics weekly auction: crowding, surges, our copies scored" },
+      { section: PERFORMANCE, to: "/performance/bidding", label: "Bidding", hint: "What wins cost vs raw market, by whether grading was worth it and price band; win rate, your max bids" },
+      { section: PERFORMANCE, to: "/performance/outcomes", label: "Gradability & grades", hint: "Won copies on arrival (truly gradable?), what they graded vs the odds and gem rate when you bought" },
       { section: SEALED, to: "/sealed/timing", label: "Sealed timing", hint: "Priority buys, best plays after release and after a reprint, set-by-set data" },
       { section: SEALED, to: "/sealed/reprints", label: "Sealed reprints", hint: "Each set's price drops (reprints / waves) to confirm" },
       { section: SEALED, to: "/sealed/supply", label: "Supply & demand", hint: "TCGplayer units listed, units sold, days of supply, sell-through and relisting per product" },
@@ -301,6 +306,8 @@ export default function App() {
             <Route path="/sealed/local-stores" element={<LocalStoresPage />} />
             <Route path="/sealed/rejection" element={<SealedRejectionPage />} />
             <Route path="/sealed/bigbox" element={<BigBoxPage />} />
+            <Route path="/performance/bidding" element={<PerfBiddingPage />} />
+            <Route path="/performance/outcomes" element={<PerfOutcomesPage />} />
             <Route path="/sealed/backtest" element={<SealedBacktestPage />} />
             <Route path="/sealed/pack-ev" element={<PackEVPage />} />
             <Route path="/auction-timing" element={<AuctionTimingPage />} />
