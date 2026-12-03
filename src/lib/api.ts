@@ -4349,6 +4349,24 @@ export function fetchBidAccuracy(months = 12): Promise<BidAccuracy> {
   return adminFetch(`/v1/acquisitions/analytics?months=${months}`);
 }
 
+// ---- price vs market on raw bids (won: paid; lost: final) ----
+export type BidClass = "grade" | "no_grade" | "unknown";
+export interface BidMarketRow {
+  listing_id: string; display_key?: string; card_name?: string; set_code?: string; title: string; url?: string; seller?: string;
+  result: "won" | "lost"; at: string; price_cents: number; all_in_cents?: number; max_bid_cents?: number;
+  market_cents: number; market_from: "board" | "pricecharting"; ratio: number; max_ratio?: number;
+  grade_value_cents?: number; grade_ratio?: number; class: BidClass; band: string; p10?: number; in_hand?: string; won_source?: string; no_bid?: boolean;
+}
+export interface BidMarketCell {
+  class: BidClass | "all"; band: string; won: number; lost: number; win_rate?: number;
+  won_p25?: number; won_median?: number; won_p75?: number; lost_median?: number; lost_p25?: number;
+  clear_median?: number; clear_p75?: number; max_median?: number; grade_median?: number;
+}
+export interface BidMarket { cells: BidMarketCell[]; rows: BidMarketRow[]; unpriced: number; bands: string[]; method: string }
+export function fetchBidMarket(days = 365): Promise<BidMarket> {
+  return adminFetch(`/v1/admin/watch-hits/price-vs-market?days=${days}`);
+}
+
 // ---- eBay buying account (purchases mark bids won) ----
 export interface EbaySyncSummary {
   days: number; purchases: number; matched_bids: number; new_wins: number; no_bid_purchases: number;
