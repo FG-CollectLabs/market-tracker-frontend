@@ -2760,7 +2760,7 @@ export interface ChannelCell {
   seller_ratio: ChannelDist;
 }
 
-export type ChannelKind = "consigner" | "platform" | "tier" | "baseline";
+export type ChannelKind = "consigner" | "platform" | "tier" | "baseline" | "comc";
 
 export interface ChannelStats {
   channel: string;
