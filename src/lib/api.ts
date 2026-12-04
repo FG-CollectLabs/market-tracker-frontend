@@ -4656,3 +4656,80 @@ export interface PackEV {
 export function fetchPackEV(set: string): Promise<PackEV> {
   return get(`/v1/analysis/pack-ev?set=${encodeURIComponent(set)}`);
 }
+
+// ---- COMC payouts (results of COMC's eBay auctions + fee model) -------------
+
+export interface BlowoutTier { credit_cents: number; cert_cents: number }
+
+export interface ComcFees {
+  seller: string;
+  intake_raw_cents: number;
+  intake_graded_cents: number;
+  auction_credit_pct: number;
+  auction_credit_min_cents: number;
+  cash_auction_pct: number;
+  cash_auction_flat_cents: number;
+  cash_auction_high_cents: number;
+  cash_auction_high_pct: number;
+  fixed_price_pct: number;
+  cash_out_pct: number;
+  cash_out_small_fee_cents: number;
+  cash_out_small_under_cents: number;
+  blowout_tiers: BlowoutTier[];
+  blowout_tier: number;
+  storage_free_months: number;
+  storage_cents_per_month: number;
+  source?: string;
+}
+
+export interface ComcCell {
+  key: string;
+  n: number;
+  approx: number;
+  cards: number;
+  median_market_cents: number;
+  median_hammer_cents: number;
+  hammer_p25: number;
+  hammer_median: number;
+  hammer_p75: number;
+  credit_median: number;
+  cash_median: number;
+  cash_auction_share: number;
+  blowout_median?: number;
+  negative_share: number;
+}
+
+export interface ComcCardRow { display_key: string; name: string; grade: string; n: number; median_market_cents: number; hammer_median: number; credit_median: number }
+
+export interface ComcReport {
+  generated_at: string;
+  days: number;
+  fees: ComcFees;
+  no_market: number;
+  kinds: Record<"raw" | "graded", { overall: ComcCell; bands: ComcCell[]; cards: ComcCardRow[] | null }>;
+  notes: string[];
+}
+
+export function fetchComcReport(days = 180): Promise<ComcReport> {
+  return get(`/v1/analysis/comc?days=${days}`);
+}
+
+export function putComcFees(f: ComcFees): Promise<ComcFees> {
+  return adminFetch("/v1/admin/comc-fees", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
+}
+
+/** what a consignor keeps from one sale (cents), mirroring the backend:
+ * fee = the auction fee (with its minimum) or, for a comc.com fixed-price
+ * sale, the fixed-price fee; minus processing */
+export function comcPayout(f: ComcFees, saleCents: number, graded: boolean, route: "auction" | "fixed" = "auction") {
+  const intake = graded ? f.intake_graded_cents : f.intake_raw_cents;
+  const fee = route === "fixed" ? Math.round(saleCents * f.fixed_price_pct) : Math.max(Math.round(saleCents * f.auction_credit_pct), f.auction_credit_min_cents);
+  const credit = saleCents - fee - intake;
+  const cashViaCredit = Math.round(credit * (1 - f.cash_out_pct)) - (credit < f.cash_out_small_under_cents ? f.cash_out_small_fee_cents : 0);
+  const cashAuction = saleCents >= f.cash_auction_high_cents
+    ? Math.round(saleCents * f.cash_auction_high_pct) - intake
+    : Math.round(saleCents * f.cash_auction_pct) - f.cash_auction_flat_cents - intake;
+  const tier = f.blowout_tiers?.[f.blowout_tier];
+  const blowout = tier ? Math.round((credit * tier.cert_cents) / tier.credit_cents) : null;
+  return { fee, intake, credit, cashViaCredit, cashAuction, blowout };
+}
