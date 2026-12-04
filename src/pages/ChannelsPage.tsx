@@ -4,7 +4,7 @@ import { useSession } from "../lib/auth";
 import { Spinner, ErrorMsg } from "../components/Spinner";
 import RatioStrip, { StripAxis, fmtX } from "../components/RatioStrip";
 import ChannelExplore from "../components/ChannelExplore";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 const GROUPS: { kind: ChannelKind; title: string; hint: string }[] = [
   { kind: "consigner", title: "Consigners", hint: "Tracked eBay consigners, each on its own line." },
@@ -207,11 +207,14 @@ function BestChannels() {
             </tr></thead>
             <tbody>{d.channels.map((c, i) => (
               <tr key={c.channel} className="border-t border-gray-800">
-                <td className={`py-1 pr-3 ${i === 0 ? "text-emerald-300 font-medium" : "text-gray-200"}`} title={c.net_basis}>{c.label}</td>
+                <td className={`py-1 pr-3 ${i === 0 ? "text-emerald-300 font-medium" : "text-gray-200"}`} title={c.net_basis}>
+                  {c.kind === "comc" ? <Link to="/channels/comc" className="hover:text-indigo-300">{c.label}</Link> : c.label}
+                  {c.kind === "comc" && c.basis.startsWith("estimate") && <span className="ml-1.5 px-1 rounded border border-amber-900 text-[10px] text-amber-300">estimate</span>}
+                </td>
                 <td className="py-1 px-2 text-right tabular-nums text-gray-100">{usd(c.expected_net_cents)} <span className="text-gray-500">({fmtX(c.median_net_ratio)})</span></td>
                 <td className="py-1 px-2 text-right tabular-nums text-gray-400">{usd(c.net_p25_cents)}–{usd(c.net_p75_cents)}</td>
                 <td className="py-1 px-2 text-right tabular-nums text-gray-400">{fmtX(c.median_sale_ratio)}</td>
-                <td className="py-1 pl-2 text-gray-500">{c.sales} sales, {c.basis}{c.approx_share ? ` · ${Math.round(c.approx_share * 100)}% pre-close bids` : ""}</td>
+                <td className={`py-1 pl-2 ${c.basis.startsWith("estimate") ? "text-amber-400/80" : "text-gray-500"}`}>{c.sales} sales, {c.basis}{c.approx_share ? ` · ${Math.round(c.approx_share * 100)}% pre-close bids` : ""}</td>
               </tr>
             ))}</tbody>
           </table>
