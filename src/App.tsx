@@ -37,6 +37,7 @@ import LocalStoresPage from "./pages/LocalStoresPage";
 import SealedRejectionPage from "./pages/SealedRejectionPage";
 import BigBoxPage from "./pages/BigBoxPage";
 import PerfBiddingPage from "./pages/PerfBiddingPage";
+import ComcPage from "./pages/ComcPage";
 import PerfOutcomesPage from "./pages/PerfOutcomesPage";
 import SealedReprintsPage from "./pages/SealedReprintsPage";
 import PackEVPage from "./pages/PackEVPage";
@@ -103,7 +104,7 @@ const NAV_MTG: NavEntry[] = [
 
 // Pages that exist in both games, for the switch to land on the same page.
 const TWIN: [string, string][] = [["/watchlist", "/rb/watchlist"], ["/deals", "/rb/deals"], ["/timing", "/rb/timing"], ["/pcg", "/rb/pcg"]];
-const POKEMON_ANALYTICS = ["/rankings", "/channels", "/promos", "/windows"];
+const POKEMON_ANALYTICS = ["/rankings", "/channels", "/channels/comc", "/promos", "/windows"];
 const SHARED_PATHS = ["/settings", "/automation", "/developer", "/roadmap", "/cards/"];
 
 function gameOf(path: string, last: Game): Game {
@@ -168,6 +169,7 @@ const NAV: NavEntry[] = [
       { section: SINGLES, to: "/promos", label: "Promos", hint: "Card classes: promos, exotics" },
       { section: SINGLES, to: "/pcg", label: "PCG grading", hint: "PCG grade odds and PCG vs PSA prices: when PCG pays" },
       { section: SINGLES, to: "/channels", label: "Sell channels", hint: "What cards sell for by platform and consigner" },
+      { section: SINGLES, to: "/channels/comc", label: "COMC payouts", hint: "COMC auction results vs market by price band, and what you keep as store credit, cash or Blowout credit" },
       { section: SINGLES, to: "/auction-timing", label: "Auction timing", hint: "When to put graded copies into the Fanatics weekly auction: crowding, surges, our copies scored" },
       { section: PERFORMANCE, to: "/performance/bidding", label: "Bidding", hint: "What wins cost vs raw market, by whether grading was worth it and price band; win rate, your max bids" },
       { section: PERFORMANCE, to: "/performance/outcomes", label: "Gradability & grades", hint: "Won copies on arrival (truly gradable?), what they graded vs the odds and gem rate when you bought" },
@@ -317,6 +319,7 @@ export default function App() {
             <Route path="/roadmap" element={<RoadmapPage />} />
             <Route path="/watchlist" element={<WatchlistPage />} />
             <Route path="/channels" element={<ChannelsPage />} />
+            <Route path="/channels/comc" element={<ComcPage />} />
             <Route path="/prep" element={<BuyingPrepPage />} />
             <Route path="/automation" element={<AutomationPage />} />
             {/* Old catalog list; the home page's "Show untracked sets" replaces it. */}
