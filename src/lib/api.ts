@@ -3740,11 +3740,11 @@ export interface RbListing {
 
 // The listings with your reviews and the tracked sellers' shipping rules
 // (signed in); the public route has neither.
-export function fetchRiftboundListingsAdmin(grade?: string): Promise<{ listings: RbListing[]; sellers: HuntSeller[] }> {
+export function fetchRiftboundListingsAdmin(grade?: string): Promise<{ listings: RbListing[]; sellers: HuntSeller[]; truncated?: boolean }> {
   return adminFetch(`/v1/admin/riftbound/listings${grade ? `?grade=${encodeURIComponent(grade)}` : ""}`);
 }
 
-export function fetchRiftboundListings(grade?: string): Promise<{ listings: RbListing[] }> {
+export function fetchRiftboundListings(grade?: string): Promise<{ listings: RbListing[]; truncated?: boolean }> {
   return get(`/v1/riftbound/listings${grade ? `?grade=${encodeURIComponent(grade)}` : ""}`);
 }
 
