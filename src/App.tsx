@@ -13,6 +13,7 @@ import RiftboundWatchlistPage from "./pages/RiftboundWatchlistPage";
 import RiftboundDealsPage from "./pages/RiftboundDealsPage";
 import RiftboundTimingPage from "./pages/RiftboundTimingPage";
 import RiftboundChampionsPage from "./pages/RiftboundChampionsPage";
+import RiftboundAutoWatchPage from "./pages/RiftboundAutoWatchPage";
 import PcgPage from "./pages/PcgPage";
 import SellerPage from "./pages/SellerPage";
 import DealsPage from "./pages/DealsPage";
@@ -82,6 +83,7 @@ const NAV_RIFTBOUND: NavEntry[] = [
     items: [
       { to: "/rb/watchlist", label: "Watchlist", hint: "Your Riftbound cards and their live copies" },
       { to: "/rb/deals", label: "Deals", hint: "Raw copies to grade (EV at the listing price), slabs under market" },
+      { to: "/rb/auto-watch", label: "Buy-list rules", hint: "Standing rules for which cards are always on the watchlist" },
     ],
   },
   {
@@ -284,6 +286,7 @@ export default function App() {
             <Route path="/rb/timing" element={<RiftboundTimingPage />} />
             <Route path="/rb/sealed" element={<MTGSealedPage game="riftbound" />} />
             <Route path="/rb/champions" element={<RiftboundChampionsPage />} />
+            <Route path="/rb/auto-watch" element={<RiftboundAutoWatchPage />} />
             <Route path="/rb/pcg" element={<PcgPage game="riftbound" />} />
             <Route path="/pcg" element={<PcgPage game="pokemon" />} />
             <Route path="/rb/watchlist" element={<RiftboundWatchlistPage />} />

@@ -3815,6 +3815,61 @@ export function saveRiftboundChampions(tiers: Record<string, string>): Promise<R
   return adminFetch(`/v1/admin/riftbound/champions`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tiers }) });
 }
 
+// ---- Riftbound auto-watch rules (the perpetual buy list) ----
+
+export interface RbAutoWatchRule {
+  enabled: boolean;
+  kinds: string[]; // every card of these kinds
+  champion_sets: string[]; // in these sets, LoL champions' cards only
+  alt_art_min_skins: number; // alt arts of champions with this many LoL skins (0 = off)
+  alt_art_skin_lines: string[]; // ...or a skin in one of these lines
+  min_market_cents: number; // TCGplayer floor (unpriced kept)
+  exclude_words: string[];
+  presets: string[];
+}
+
+export interface RbAutoWatchCard {
+  display_key: string;
+  name: string;
+  set_code: string;
+  kind: string;
+  printed_number: string;
+  image_url?: string;
+  market_cents: number | null;
+  champion?: string;
+  rule: string;
+  status: "watched" | "to_add" | "removed";
+}
+
+export interface RbAutoWatchChampion {
+  name: string;
+  skins: number;
+  lines: string[];
+  cards: number;
+  alt_arts: boolean;
+}
+
+export interface RbAutoWatchReport {
+  rule: RbAutoWatchRule;
+  default_rule: RbAutoWatchRule;
+  cards: RbAutoWatchCard[];
+  counts: Record<string, number>;
+  by_rule: Record<string, number>;
+  champions: RbAutoWatchChampion[] | null;
+  lol_fetched_at?: string;
+  updated_at?: string;
+  updated_by?: string;
+}
+
+export function fetchRbAutoWatch(): Promise<RbAutoWatchReport> {
+  return get(`/v1/riftbound/auto-watch`);
+}
+
+// Replaces the rules and runs them (cards they match join the watchlist).
+export function saveRbAutoWatch(rule: RbAutoWatchRule): Promise<RbAutoWatchReport> {
+  return adminFetch(`/v1/admin/riftbound/auto-watch`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(rule) });
+}
+
 export interface RbWindowCard {
   display_key: string;
   name: string;
