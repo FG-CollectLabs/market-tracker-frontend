@@ -3733,6 +3733,13 @@ export interface RbListing {
   graded: Record<string, number>; // PriceCharting: "psa 10", "psa 9", "cgc 10", "cgc Pristine 10", "bgs 9.5", "bgs 10", "bgs 10 Black", "sgc 10"
   champion: string;
   champion_tier: RbTier;
+  review?: HitReview; // admin route only: your pass / interested / bid
+}
+
+// The listings with your reviews and the tracked sellers' shipping rules
+// (signed in); the public route has neither.
+export function fetchRiftboundListingsAdmin(grade?: string): Promise<{ listings: RbListing[]; sellers: HuntSeller[] }> {
+  return adminFetch(`/v1/admin/riftbound/listings${grade ? `?grade=${encodeURIComponent(grade)}` : ""}`);
 }
 
 export function fetchRiftboundListings(grade?: string): Promise<{ listings: RbListing[] }> {
