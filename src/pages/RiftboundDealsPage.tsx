@@ -9,6 +9,9 @@ import WatchButton from "../components/WatchButton";
 import { KindBadge } from "./RiftboundPage";
 import RbTierChip from "../components/RbTierChip";
 import { EvCell, RatesPanel } from "./RiftboundSetPage";
+import GradeOddsBadge from "../components/GradeOddsBadge";
+import { CheckCentering } from "../components/CheckCentering";
+import { CheckAll } from "../components/BoardTools";
 
 // Riftbound deals: live eBay and Fanatics listings of tracked or watched
 // Riftbound cards (eBay Buy Nows of tracked cards every few days; auctions
@@ -22,8 +25,11 @@ import { EvCell, RatesPanel } from "./RiftboundSetPage";
 //   the day they end, with each consigner's combined-shipping rule.
 //   Graded under market: slabs listed under their grade's PriceCharting price.
 //
-// EV uses the assumed gem rates (Rates panel): the pre-grader doesn't
-// measure Riftbound copies yet.
+// EV uses the assumed gem rates (Rates panel). Signed in, raw eBay copies
+// can be sent to the pre-grader (check centering); its odds show in the
+// Centering column. Riftbound centering is still being built there (gold-frame
+// templates per card, a Riftbound back reference): until a card's template
+// is active its copies come back "unmeasurable".
 
 const usd = (c: number | null | undefined) =>
   c == null ? "—" : Math.abs(c) >= 100000 ? `$${Math.round(c / 100).toLocaleString()}` : `$${(c / 100).toFixed(2)}`;
@@ -177,7 +183,9 @@ export default function RiftboundDealsPage() {
 
   const raw = tab !== "graded";
   const btn = (on: boolean) => `px-2 py-1 rounded text-xs ${on ? "bg-gray-700 text-white" : "bg-gray-900 text-gray-400"}`;
-  const cols = 4 + (signedIn ? 1 : 0) + (raw ? RB_GRADERS.length + 2 : 3);
+  const odds = signedIn && raw;
+  const cols = 4 + (signedIn ? 1 : 0) + (odds ? 1 : 0) + (raw ? RB_GRADERS.length + 2 : 3);
+  const toCheck = odds ? shownRows.filter((r) => r.l.source === "ebay" && !r.l.grade_odds && r.l.image_count >= 2).map((r) => r.l.listing_id) : [];
   let lastDay = "";
 
   return (
@@ -186,7 +194,8 @@ export default function RiftboundDealsPage() {
         <h1 className="text-xl font-semibold text-white">Riftbound deals</h1>
         <p className="text-sm text-gray-400">
           Live eBay and Fanatics listings of tracked and watched Riftbound cards. Auctions show the current bid: the max is what to
-          bid up to. EV uses the assumed gem rates below; the pre-grader doesn&apos;t measure Riftbound copies yet.
+          bid up to. EV uses the assumed gem rates below. Check centering sends a copy&apos;s photos to the pre-grader; Riftbound
+          centering is still being set up there (card templates and the back), so many copies come back unmeasurable for now.
         </p>
       </header>
       <div className="inline-flex rounded border border-gray-700 overflow-hidden text-sm" role="group" aria-label="View">
@@ -247,8 +256,9 @@ export default function RiftboundDealsPage() {
       {err && <div className="text-sm text-rose-400">{err}</div>}
       {!listings ? <Spinner /> : (
         <>
-          <div className="text-xs text-gray-500">
-            {shownRows.length} listings{listings.length === 0 && " · none yet: eBay scans pick up Riftbound cards over the next runs"}
+          <div className="flex items-center gap-3 text-xs text-gray-500">
+            <span>{shownRows.length} listings{listings.length === 0 && " · none yet: eBay scans pick up Riftbound cards over the next runs"}</span>
+            {odds && <CheckAll listingIds={toCheck} />}
           </div>
           <div className="overflow-x-auto rounded-lg border border-gray-800">
             <table className="text-sm min-w-full">
@@ -259,6 +269,7 @@ export default function RiftboundDealsPage() {
                   <th className="text-left font-normal px-2">Seller</th>
                   <th className="text-right font-normal px-2">Price + ship</th>
                   <th className="text-right font-normal px-2">Ends</th>
+                  {odds && <th className="text-left font-normal px-2" title="The pre-grader's centering read and grade odds (raw eBay copies)">Centering</th>}
                   {raw ? (
                     <>
                       <th className="text-right font-normal px-2">Raw market</th>
@@ -331,6 +342,13 @@ export default function RiftboundDealsPage() {
                         {r.l.bid_count != null && r.l.marketplace !== "fixed" && <div className="text-[11px] text-gray-500">{r.l.bid_count} bids</div>}
                       </td>
                       <td className="text-right px-2 py-2 text-gray-400 whitespace-nowrap">{timeLeft(r.l.ends_at)}</td>
+                      {odds && (
+                        <td className="px-2 py-2">
+                          {r.l.source !== "ebay" ? <span className="text-gray-700">—</span>
+                            : r.l.grade_odds ? <GradeOddsBadge o={r.l.grade_odds} compact />
+                            : <CheckCentering listingId={r.l.listing_id} photos={r.l.image_count} />}
+                        </td>
+                      )}
                       {raw ? (
                         <>
                           <td className="text-right px-2 py-2 tabular-nums text-gray-400 whitespace-nowrap">
