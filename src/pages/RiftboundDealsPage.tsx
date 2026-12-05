@@ -91,6 +91,7 @@ export default function RiftboundDealsPage() {
   const seller = params.get("seller") ?? "";
   const [listings, setListings] = useState<RbListing[] | null>(null);
   const [sellers, setSellers] = useState<HuntSeller[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [signedIn, setSignedIn] = useState(true);
   const [rv, setRv] = useState<Record<string, HitReview | undefined>>({});
   const reviewOf = (l: RbListing) => (l.listing_id in rv ? rv[l.listing_id] : l.review);
@@ -117,10 +118,10 @@ export default function RiftboundDealsPage() {
       if (s.min_roi != null) setMinRoi(s.min_roi);
     }).catch(() => {});
     fetchRiftboundListingsAdmin()
-      .then((r) => { setListings(r.listings); setSellers(r.sellers ?? []); })
+      .then((r) => { setListings(r.listings); setSellers(r.sellers ?? []); setTruncated(!!r.truncated); })
       .catch(() => {
         setSignedIn(false); // not signed in: listings without reviews or seller rules
-        fetchRiftboundListings().then((r) => setListings(r.listings)).catch((e) => setErr(String(e)));
+        fetchRiftboundListings().then((r) => { setListings(r.listings); setTruncated(!!r.truncated); }).catch((e) => setErr(String(e)));
       });
   }, []);
   useEffect(() => saveRates(rates), [rates]);
@@ -258,6 +259,10 @@ export default function RiftboundDealsPage() {
         <>
           <div className="flex items-center gap-3 text-xs text-gray-500">
             <span>{shownRows.length} listings{listings.length === 0 && " · none yet: eBay scans pick up Riftbound cards over the next runs"}</span>
+            <span title="Raw copies priced at or over the card's best graded price can't pay to grade and aren't listed">
+              · raw copies at or over the best graded price left out
+            </span>
+            {truncated && <span className="text-amber-300" title="The answer is capped: the raw copies with the least graded value per dollar were dropped">· capped: weakest raw deals not shown</span>}
             {odds && <CheckAll listingIds={toCheck} />}
           </div>
           <div className="overflow-x-auto rounded-lg border border-gray-800">
