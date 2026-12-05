@@ -3734,6 +3734,8 @@ export interface RbListing {
   champion: string;
   champion_tier: RbTier;
   review?: HitReview; // admin route only: your pass / interested / bid
+  image_count: number; // photos on the listing (the pre-grader needs a front and a back)
+  grade_odds?: GradeOdds; // admin route, raw eBay copies sent to the pre-grader
 }
 
 // The listings with your reviews and the tracked sellers' shipping rules
