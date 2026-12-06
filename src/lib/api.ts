@@ -3834,6 +3834,9 @@ export interface RbAutoWatchRule {
   alt_art_skin_lines: string[]; // ...or a skin in one of these lines
   min_market_cents: number; // TCGplayer floor (unpriced kept)
   exclude_words: string[];
+  champions_only: boolean; // only LoL champions' cards, in every rule
+  promo_skip_words: string[]; // promos with these words stay off (Metal, Prize Wall, ...)
+  plain_promo_sets: string[]; // in these sets, plain-number promos (event foils) stay off
   presets: string[];
 }
 
@@ -3847,7 +3850,7 @@ export interface RbAutoWatchCard {
   market_cents: number | null;
   champion?: string;
   rule: string;
-  status: "watched" | "to_add" | "removed";
+  status: "watched" | "to_add" | "removed" | "coming_off"; // coming_off: the rule added it, no longer matches
 }
 
 export interface RbAutoWatchChampion {
