@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { BUY_TARGETS, clearHitReview, fetchWatchlist, putTargets, reviewHit, unwatchCard, type BuyTarget, type HitReason, type PlaySummary, type TargetHit, type WatchItem, type WatchIntent, type WatchTarget } from "../lib/api";
+import { BUY_TARGETS, clearHitReview, fetchWatchlist, putTargets, reviewHit, setHunting, unwatchCard, type BuyTarget, type HitReason, type PlaySummary, type TargetHit, type WatchItem, type WatchIntent, type WatchTarget } from "../lib/api";
 import { useSession } from "../lib/auth";
 import { STANCE } from "../components/BuyingGuide";
 import { CardPrepButtons, PresetBar, TARGET_LABEL, TargetEditor, usePresets } from "../components/WatchTargets";
@@ -22,6 +22,7 @@ import FilterActions from "../components/FilterActions";
 import BidsResults from "../components/BidsResults";
 import RawFinds from "../components/RawFinds";
 import BoughtToGrade from "../components/BoughtToGrade";
+import HuntingBoard from "../components/HuntingBoard";
 import { useColumns } from "../lib/useColumns";
 import ColumnPicker from "../components/ColumnPicker";
 
@@ -642,6 +643,15 @@ function WatchCards() {
                           className="text-[11px] text-indigo-300 hover:text-indigo-200 print:hidden">
                           Edit strategies
                         </button>
+                        <button onClick={async () => {
+                            setRemoveErr(null);
+                            try { await setHunting([it.display_key], !it.hunting); load(); }
+                            catch (e) { setRemoveErr({ key: it.display_key, msg: (e as Error).message }); }
+                          }}
+                          title={it.hunting ? "Actively hunting: on the Hunting board, searched and pre-graded first. Click to stop." : "Hunt it: every copy on the Hunting board, searched and pre-graded first"}
+                          className={`ml-2 text-xs print:hidden ${it.hunting ? "text-amber-300 hover:text-amber-200" : "text-gray-500 hover:text-amber-300"}`}>
+                          {it.hunting ? "Hunting" : "Hunt"}
+                        </button>
                         <button onClick={() => removeCard(it)}
                           disabled={removing === it.display_key}
                           className="ml-2 text-xs text-gray-500 hover:text-red-400 print:hidden">
@@ -749,7 +759,7 @@ function WatchCards() {
 export default function WatchlistPage() {
   const [params, setParams] = useSearchParams();
   const v = params.get("view");
-  const view = v === "consigners" || v === "bought" || v === "board" || v === "bids" || v === "finds" || v === "cc" ? v : "cards";
+  const view = v === "consigners" || v === "bought" || v === "board" || v === "bids" || v === "finds" || v === "cc" || v === "hunting" ? v : "cards";
   const set = (k: string, v: string) => {
     const n = new URLSearchParams(params);
     if (v) n.set(k, v); else n.delete(k);
@@ -758,12 +768,17 @@ export default function WatchlistPage() {
   return (
     <div className="space-y-4">
       <div className="inline-flex rounded border border-gray-700 overflow-hidden text-sm print:hidden" role="group" aria-label="Watchlist view">
-        {([["cards", "Cards"], ["consigners", "By consigner"], ["finds", "Raw finds"], ["board", "Consigner board"], ["cc", "Collector Crypt"], ["bids", "Bids & results"], ["bought", "Bought to grade"]] as const).map(([k, l]) => (
+        {([["cards", "Cards"], ["hunting", "Hunting"], ["consigners", "By consigner"], ["finds", "Raw finds"], ["board", "Consigner board"], ["cc", "Collector Crypt"], ["bids", "Bids & results"], ["bought", "Bought to grade"]] as const).map(([k, l]) => (
           <button key={k} onClick={() => set("view", k === "cards" ? "" : k)} aria-pressed={view === k}
             className={`px-3 py-1 ${view === k ? "bg-indigo-700 text-white" : "bg-gray-900 text-gray-400 hover:text-gray-200"}`}>{l}</button>
         ))}
       </div>
-      {view === "cc" ? (
+      {view === "hunting" ? (
+        <>
+          <h1 className="text-xl font-semibold text-white">Hunting</h1>
+          <HuntingBoard />
+        </>
+      ) : view === "cc" ? (
         <>
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-xl font-semibold text-white">Collector Crypt</h1>

@@ -1314,6 +1314,7 @@ export interface WatchItem {
   image_url?: string;
   intent: WatchIntent;
   auto_fanatics?: boolean; // auto-prep: any live Fanatics copy goes to Buying prep
+  hunting?: boolean; // actively hunted: Hunting board, searched and pre-graded first
   targets?: BuyTarget[];
   note?: string;
   added_by?: string;
@@ -4799,4 +4800,62 @@ export function comcPayout(f: ComcFees, saleCents: number, graded: boolean, rout
   const tier = f.blowout_tiers?.[f.blowout_tier];
   const blowout = tier ? Math.round((credit * tier.cert_cents) / tier.credit_cents) : null;
   return { fee, intake, credit, cashViaCredit, cashAuction, blowout };
+}
+
+// ---- Hunting: watchlist cards being actively hunted (any game) ----
+
+export interface HuntingCard {
+  display_key: string;
+  name: string;
+  game: string;
+  set_code: string;
+  printed_number: string;
+  image_url?: string;
+  raw_cents: number | null; // TCGplayer, else eBay raw median, else PriceCharting
+  raw_source?: "tcgplayer" | "ebay" | "pricecharting";
+  psa10_cents: number | null;
+  live: number;
+  gradable: number; // raw eBay copies with 2+ photos
+  checked: number; // sent to the pre-grader
+  auctions: number;
+  ending_24h: number;
+}
+
+export interface HuntingCopy {
+  source: string;
+  listing_id: string;
+  marketplace: string;
+  grade_key: string;
+  price_cents: number;
+  shipping_cents: number;
+  bid_count: number | null;
+  ends_at: string | null;
+  title: string | null;
+  url: string | null;
+  image_url: string | null;
+  image_count: number;
+  seller: string | null;
+  first_seen_at: string;
+  display_key: string;
+  vs_raw?: number; // all-in ÷ raw market
+  review?: HitReview;
+  grade_odds?: GradeOdds;
+}
+
+export interface HuntingBoard {
+  cards: HuntingCard[];
+  copies: HuntingCopy[];
+  passed: number;
+  graded: boolean;
+  truncated: boolean;
+}
+
+export function fetchHunting(graded = false): Promise<HuntingBoard> {
+  return adminFetch(`/v1/admin/watchlist/hunting${graded ? "?graded=1" : ""}`);
+}
+
+export function setHunting(displayKeys: string[], hunting: boolean): Promise<{ updated: number }> {
+  return adminFetch(`/v1/admin/watchlist/hunting`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_keys: displayKeys, hunting }),
+  });
 }
