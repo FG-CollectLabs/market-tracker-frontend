@@ -16,13 +16,18 @@ const STATUS: Record<string, [string, string]> = {
   watched: ["On watchlist", "text-emerald-300"],
   to_add: ["Adding", "text-amber-300"],
   removed: ["Taken off by you", "text-gray-500"],
+  coming_off: ["Coming off (no longer matches)", "text-rose-300"],
 };
 const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
+const textOf = (r: RbAutoWatchRule) => ({
+  sets: r.champion_sets.join(", "), lines: r.alt_art_skin_lines.join(", "), exclude: r.exclude_words.join(", "),
+  skip: (r.promo_skip_words ?? []).join(", "), plain: (r.plain_promo_sets ?? []).join(", "),
+});
 
 export default function RiftboundAutoWatchPage() {
   const [rep, setRep] = useState<RbAutoWatchReport | null>(null);
   const [draft, setDraft] = useState<RbAutoWatchRule | null>(null);
-  const [text, setText] = useState({ sets: "", lines: "", exclude: "" });
+  const [text, setText] = useState({ sets: "", lines: "", exclude: "", skip: "", plain: "" });
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -33,7 +38,7 @@ export default function RiftboundAutoWatchPage() {
   const load = (r: RbAutoWatchReport) => {
     setRep(r);
     setDraft(r.rule);
-    setText({ sets: r.rule.champion_sets.join(", "), lines: r.rule.alt_art_skin_lines.join(", "), exclude: r.rule.exclude_words.join(", ") });
+    setText(textOf(r.rule));
   };
   useEffect(() => { fetchRbAutoWatch().then(load).catch((e) => setErr(String(e))); }, []);
 
@@ -49,7 +54,8 @@ export default function RiftboundAutoWatchPage() {
     }
   };
   const fromDraft = (): RbAutoWatchRule | null =>
-    draft && { ...draft, champion_sets: list(text.sets.toLowerCase()), alt_art_skin_lines: list(text.lines), exclude_words: list(text.exclude) };
+    draft && { ...draft, champion_sets: list(text.sets.toLowerCase()), alt_art_skin_lines: list(text.lines), exclude_words: list(text.exclude),
+      promo_skip_words: list(text.skip), plain_promo_sets: list(text.plain.toLowerCase()) };
 
   const ruleGroup = (r: string) => (r.startsWith("alt art:") ? (r.endsWith("skins") ? "alt art: skins" : "alt art: skin line") : r);
   const cards = useMemo(() => {
@@ -70,7 +76,7 @@ export default function RiftboundAutoWatchPage() {
         <p className="text-sm text-gray-400 max-w-4xl">
           Standing rules for which Riftbound cards are always on the <Link to="/rb/watchlist" className="text-indigo-300 hover:underline">watchlist</Link>.
           They run over the whole catalog every 30 minutes, so a new set&apos;s cards join as soon as it&apos;s imported. A card you take off the
-          watchlist stays off. Champions and skin counts are League of Legends data (Community Dragon, chromas not counted), refreshed weekly.
+          watchlist stays off; one the rules added comes off once it stops matching (not for a price dip, and not if you wrote a note on it). Champions and skin counts are League of Legends data (Community Dragon, chromas not counted), refreshed weekly.
         </p>
       </header>
       {err && <div className="text-sm text-rose-400">{err}</div>}
@@ -118,13 +124,25 @@ export default function RiftboundAutoWatchPage() {
                 <div className="text-gray-500">Leave out names with these words (tokens are always left out)</div>
                 <input value={text.exclude} onChange={(e) => setText({ ...text, exclude: e.target.value })} className={`${sel} w-full`} placeholder="Oversized" />
               </label>
+              <label className="flex items-start gap-2">
+                <input type="checkbox" checked={draft.champions_only ?? true} onChange={(e) => setDraft({ ...draft, champions_only: e.target.checked })} className="mt-0.5" />
+                <span className="text-gray-300">League of Legends champions only<span className="block text-gray-500">Legends and champion units, in every rule: seals, runes, poros, gear and spells stay off</span></span>
+              </label>
+              <label className="space-y-1">
+                <div className="text-gray-500">Skip promos with these words (tournament prizes)</div>
+                <input value={text.skip} onChange={(e) => setText({ ...text, skip: e.target.value })} className={`${sel} w-full`} placeholder="Metal, Prize Wall, Best Of, Top 8" />
+              </label>
+              <label className="space-y-1">
+                <div className="text-gray-500">Promo sets where plain-number cards stay off (event-pack and prerelease foils; lettered Nexus Night chase cards like GG EZ Teemo 197b stay on)</div>
+                <input value={text.plain} onChange={(e) => setText({ ...text, plain: e.target.value })} className={`${sel} w-full`} placeholder="opp" />
+              </label>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <button onClick={() => { const r = fromDraft(); if (r) save(r); }} disabled={busy}
                 className="rounded bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40">
                 {busy ? "Saving…" : "Save and apply"}
               </button>
-              <button onClick={() => { setDraft(rep.default_rule); setText({ sets: rep.default_rule.champion_sets.join(", "), lines: rep.default_rule.alt_art_skin_lines.join(", "), exclude: rep.default_rule.exclude_words.join(", ") }); }}
+              <button onClick={() => { setDraft(rep.default_rule); setText(textOf(rep.default_rule)); }}
                 className="text-gray-400 hover:text-gray-200">Reset to defaults</button>
               {msg && <span className="text-emerald-300">{msg}</span>}
               {rep.updated_by && <span className="text-gray-500">last saved by {rep.updated_by}</span>}
