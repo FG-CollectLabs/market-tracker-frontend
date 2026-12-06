@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { fetchHunting, setHunting, type HitReview, type HuntingBoard as Board, type HuntingCopy } from "../lib/api";
 import { Spinner, ErrorMsg } from "./Spinner";
 import ActionCell, { ShowFilter, countShows, showOf, type Show } from "./ActionCell";
 import GradeOddsBadge from "./GradeOddsBadge";
+import AICheck from "./AICheck";
 import { CheckCentering } from "./CheckCentering";
-import { CheckAll } from "./BoardTools";
+import { CheckAll, ChainCheck } from "./BoardTools";
 import { cardThumb } from "../lib/thumb";
 
 // Hunting: watchlist cards being actively hunted (any game) and every live
@@ -14,6 +15,20 @@ import { cardThumb } from "../lib/thumb";
 
 const usd = (c: number | null | undefined) => (c == null ? "—" : c >= 100000 ? `$${Math.round(c / 100).toLocaleString()}` : `$${(c / 100).toFixed(2)}`);
 const SRC: Record<string, string> = { tcgplayer: "TCGplayer", ebay: "eBay sold median", pricecharting: "PriceCharting" };
+
+// AI filter: where a copy is with the pre-grader's full AI check.
+type AIFilter = "" | "done" | "clean" | "running" | "not";
+const AI_DONE = new Set(["clean", "issues", "partial", "removed"]);
+const AI_RUNNING = new Set(["waiting_pregrade", "sending", "queued", "checking"]);
+function aiBucket(x: HuntingCopy): Exclude<AIFilter, "" | "clean"> {
+  const st = x.grade_odds?.ai?.state;
+  if (st && AI_DONE.has(st)) return "done";
+  if (st && AI_RUNNING.has(st)) return "running";
+  return "not";
+}
+const aiPass = (x: HuntingCopy, f: AIFilter) =>
+  !f || (f === "clean" ? x.grade_odds?.ai?.state === "clean" : aiBucket(x) === f);
+const gradableRaw = (x: HuntingCopy) => x.source === "ebay" && x.grade_key === "raw" && x.image_count >= 2;
 
 function endsIn(iso: string | null, now: number) {
   if (!iso) return "";
@@ -27,7 +42,15 @@ export default function HuntingBoard() {
   const [b, setB] = useState<Board | null>(null);
   const [err, setErr] = useState("");
   const [graded, setGraded] = useState(false);
-  const [card, setCard] = useState("");
+  const [sp, setSp] = useSearchParams();
+  const picked = useMemo(() => new Set((sp.get("hunt") ?? "").split(",").filter(Boolean)), [sp]);
+  const setPicked = (next: Set<string>) => {
+    const q = new URLSearchParams(sp);
+    if (next.size) q.set("hunt", [...next].join(",")); else q.delete("hunt");
+    setSp(q, { replace: true });
+  };
+  const toggle = (key: string) => { const n = new Set(picked); if (n.has(key)) n.delete(key); else n.add(key); setPicked(n); };
+  const [ai, setAi] = useState<AIFilter>("");
   const [show, setShow] = useState<Show>("open");
   const [rv, setRv] = useState<Record<string, HitReview | undefined>>({});
   const [busy, setBusy] = useState("");
@@ -38,10 +61,22 @@ export default function HuntingBoard() {
 
   const reviewOf = (x: HuntingCopy) => (x.listing_id in rv ? rv[x.listing_id] : x.review);
   const byKey = useMemo(() => Object.fromEntries((b?.cards ?? []).map((c) => [c.display_key, c])), [b]);
-  const copies = useMemo(() => (b?.copies ?? []).filter((x) => !card || x.display_key === card), [b, card]);
+  const aiDone = useMemo(() => {
+    const m: Record<string, number> = {};
+    for (const x of b?.copies ?? []) if (aiBucket(x) === "done") m[x.display_key] = (m[x.display_key] ?? 0) + 1;
+    return m;
+  }, [b]);
+  const copies = useMemo(() => (b?.copies ?? []).filter((x) => picked.size === 0 || picked.has(x.display_key)), [b, picked]);
   const counts = useMemo(() => countShows(copies, reviewOf), [copies, rv]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = copies.filter((x) => show === "all" || showOf(reviewOf(x)) === show);
-  const toCheck = shown.filter((x) => x.source === "ebay" && x.grade_key === "raw" && !x.grade_odds && x.image_count >= 2).map((x) => x.listing_id);
+  const byShow = copies.filter((x) => show === "all" || showOf(reviewOf(x)) === show);
+  const aiCounts = useMemo(() => {
+    const m = { done: 0, clean: 0, running: 0, not: 0 };
+    for (const x of byShow) { m[aiBucket(x)]++; if (x.grade_odds?.ai?.state === "clean") m.clean++; }
+    return m;
+  }, [byShow]);
+  const shown = byShow.filter((x) => aiPass(x, ai));
+  const toCheck = shown.filter((x) => gradableRaw(x) && !x.grade_odds).map((x) => x.listing_id);
+  const toAI = shown.filter((x) => gradableRaw(x) && aiBucket(x) === "not").map((x) => x.listing_id);
 
   const unhunt = async (key: string) => {
     setBusy(key);
@@ -55,19 +90,26 @@ export default function HuntingBoard() {
       <p className="text-gray-400 max-w-4xl">
         Cards you&apos;re actively hunting, more than watching: every live copy from any seller, auctions by end time, then Buy Now cheapest
         against the raw market. Their eBay searches run first every time, and their raw copies with a front and back photo go to the
-        pre-grader before anything else. Mark a card with <span className="text-amber-300">Hunt</span> on the Cards view.
+        pre-grader before anything else. Tick cards to see only their copies. Mark a card with <span className="text-amber-300">Hunt</span> on the Cards view.
       </p>
       {b.cards.length === 0 ? <p className="text-gray-500">Nothing hunted yet.</p> : (
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead className="text-gray-500 text-left">
               <tr>
+                <th className="py-1 pr-1 w-5">
+                  <input type="checkbox" title={picked.size ? "Show every card's copies" : "Tick every card"}
+                    checked={picked.size > 0 && picked.size === b.cards.length}
+                    ref={(el) => { if (el) el.indeterminate = picked.size > 0 && picked.size < b.cards.length; }}
+                    onChange={() => setPicked(picked.size ? new Set() : new Set(b.cards.map((c) => c.display_key)))} />
+                </th>
                 <th className="py-1 pr-3 font-medium">Card</th>
                 <th className="py-1 px-2 font-medium text-right">Raw</th>
                 <th className="py-1 px-2 font-medium text-right">PSA 10</th>
                 <th className="py-1 px-2 font-medium text-right">Live</th>
                 <th className="py-1 px-2 font-medium text-right" title="Raw eBay copies with a front and back photo">Gradable</th>
                 <th className="py-1 px-2 font-medium text-right" title="Sent to the pre-grader">Checked</th>
+                <th className="py-1 px-2 font-medium text-right" title="Live copies the pre-grader's full AI check has finished">AI checked</th>
                 <th className="py-1 px-2 font-medium text-right">Auctions</th>
                 <th className="py-1 px-2 font-medium text-right">Ending 24h</th>
                 <th className="py-1 pl-2" />
@@ -75,9 +117,10 @@ export default function HuntingBoard() {
             </thead>
             <tbody>
               {b.cards.map((c) => (
-                <tr key={c.display_key} className={`border-t border-gray-800 ${card === c.display_key ? "bg-indigo-950/40" : ""}`}>
+                <tr key={c.display_key} className={`border-t border-gray-800 ${picked.has(c.display_key) ? "bg-indigo-950/40" : ""}`}>
+                  <td className="py-1 pr-1"><input type="checkbox" checked={picked.has(c.display_key)} onChange={() => toggle(c.display_key)} /></td>
                   <td className="py-1 pr-3">
-                    <button onClick={() => setCard(card === c.display_key ? "" : c.display_key)} className="flex items-center gap-2 text-left text-gray-200 hover:text-indigo-300">
+                    <button onClick={() => toggle(c.display_key)} className="flex items-center gap-2 text-left text-gray-200 hover:text-indigo-300">
                       {c.image_url && <img src={cardThumb(c.image_url)} alt="" className="h-8 w-6 object-cover rounded" loading="lazy" />}
                       <span>{c.name} <span className="text-gray-500">{c.set_code.toUpperCase()} {c.printed_number}</span></span>
                     </button>
@@ -89,6 +132,7 @@ export default function HuntingBoard() {
                   <td className="py-1 px-2 text-right tabular-nums">{c.live}</td>
                   <td className="py-1 px-2 text-right tabular-nums">{c.gradable}</td>
                   <td className="py-1 px-2 text-right tabular-nums">{c.checked}</td>
+                  <td className="py-1 px-2 text-right tabular-nums">{aiDone[c.display_key] ?? 0}</td>
                   <td className="py-1 px-2 text-right tabular-nums">{c.auctions}</td>
                   <td className={`py-1 px-2 text-right tabular-nums ${c.ending_24h ? "text-amber-300" : ""}`}>{c.ending_24h}</td>
                   <td className="py-1 pl-2 text-right whitespace-nowrap">
@@ -107,8 +151,19 @@ export default function HuntingBoard() {
         <label className="flex items-center gap-1 text-gray-400">
           <input type="checkbox" checked={graded} onChange={(e) => setGraded(e.target.checked)} /> include graded copies
         </label>
-        {card && <button onClick={() => setCard("")} className="text-indigo-300 hover:text-indigo-200">all cards</button>}
+        <label className="flex items-center gap-1.5 text-gray-400">AI check
+          <select value={ai} onChange={(e) => setAi(e.target.value as AIFilter)}
+            className="rounded border border-gray-700 bg-gray-950 px-1 py-0.5 text-[11px] text-gray-200">
+            <option value="">Any</option>
+            <option value="done">AI checked ({aiCounts.done})</option>
+            <option value="clean">AI validated clean ({aiCounts.clean})</option>
+            <option value="running">AI in progress ({aiCounts.running})</option>
+            <option value="not">Not AI checked ({aiCounts.not})</option>
+          </select>
+        </label>
+        {picked.size > 0 && <button onClick={() => setPicked(new Set())} className="text-indigo-300 hover:text-indigo-200">all cards ({picked.size} ticked)</button>}
         {toCheck.length > 0 && <CheckAll listingIds={toCheck} />}
+        <ChainCheck listingIds={toAI} />
         <span className="text-gray-500">{shown.length} copies{b.truncated ? " (capped)" : ""}</span>
       </div>
 
@@ -150,7 +205,8 @@ export default function HuntingBoard() {
                   </td>
                   <td className="py-1 px-2">
                     {x.source === "ebay" && x.grade_key === "raw"
-                      ? x.grade_odds ? <GradeOddsBadge o={x.grade_odds} compact /> : <CheckCentering listingId={x.listing_id} photos={x.image_count} />
+                      ? x.grade_odds ? <GradeOddsBadge o={x.grade_odds} compact /> : <span className="inline-flex flex-wrap items-center gap-x-2"><CheckCentering listingId={x.listing_id} photos={x.image_count} />
+                          {x.image_count >= 2 && <AICheck source="ebay" listingId={x.listing_id} />}</span>
                       : <span className="text-gray-700">—</span>}
                   </td>
                   <td className="py-1 pl-2">
