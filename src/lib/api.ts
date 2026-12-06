@@ -4854,6 +4854,18 @@ export function fetchHunting(graded = false): Promise<HuntingBoard> {
   return adminFetch(`/v1/admin/watchlist/hunting${graded ? "?graded=1" : ""}`);
 }
 
+// Scan eBay now: these hunted cards' live Buy Nows and auctions, searched
+// every way (name, number as printed, champion + number). Up to 10 cards.
+export interface HuntScanResult {
+  cards: number;
+  buy_now: { searched: number; listings: number; ended: number; stopped_by: string };
+  auctions: { searched: number; auctions: number; ended: number; stopped_by: string };
+}
+export function scanHunting(displayKeys: string[]): Promise<HuntScanResult> {
+  return adminFetch(`/v1/admin/watchlist/hunting/scan`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_keys: displayKeys }),
+  });
+}
 export function setHunting(displayKeys: string[], hunting: boolean): Promise<{ updated: number }> {
   return adminFetch(`/v1/admin/watchlist/hunting`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_keys: displayKeys, hunting }),
