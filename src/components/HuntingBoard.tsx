@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { fetchHunting, setHunting, type HitReview, type HuntingBoard as Board, type HuntingCopy } from "../lib/api";
+import { fetchHunting, scanHunting, setHunting, type HitReview, type HuntingBoard as Board, type HuntingCopy } from "../lib/api";
 import { Spinner, ErrorMsg } from "./Spinner";
 import ActionCell, { ShowFilter, countShows, showOf, type Show } from "./ActionCell";
 import GradeOddsBadge from "./GradeOddsBadge";
@@ -77,6 +77,19 @@ export default function HuntingBoard() {
   const shown = byShow.filter((x) => aiPass(x, ai));
   const toCheck = shown.filter((x) => gradableRaw(x) && !x.grade_odds).map((x) => x.listing_id);
   const toAI = shown.filter((x) => gradableRaw(x) && aiBucket(x) === "not").map((x) => x.listing_id);
+
+  const [scanMsg, setScanMsg] = useState("");
+  const scanKeys = picked.size ? [...picked] : [];
+  const scan = async () => {
+    setBusy("scan"); setScanMsg("");
+    try {
+      const r = await scanHunting(scanKeys);
+      const quota = r.buy_now.stopped_by === "quota" || r.auctions.stopped_by === "quota";
+      setScanMsg(`Found ${r.buy_now.listings} Buy Now${r.buy_now.ended ? ` (${r.buy_now.ended} gone)` : ""} and ${r.auctions.auctions} auctions${r.auctions.ended ? ` (${r.auctions.ended} ended)` : ""}`
+        + ` · ${r.buy_now.searched + r.auctions.searched} eBay searches${quota ? " · eBay daily limit hit, partial" : ""}`);
+      load();
+    } catch (e) { setScanMsg(`Scan failed: ${e instanceof Error ? e.message : String(e)}`); } finally { setBusy(""); }
+  };
 
   const unhunt = async (key: string) => {
     setBusy(key);
@@ -161,6 +174,12 @@ export default function HuntingBoard() {
             <option value="not">Not AI checked ({aiCounts.not})</option>
           </select>
         </label>
+        <button onClick={scan} disabled={busy === "scan" || scanKeys.length === 0 || scanKeys.length > 10}
+          title={scanKeys.length === 0 ? "Tick up to 10 cards first" : scanKeys.length > 10 ? "Up to 10 cards a scan" : "Search eBay now for the ticked cards' Buy Nows and auctions: by name, by the number as printed (110a/167) and by champion + number"}
+          className="px-2 py-1 rounded border border-amber-800 text-amber-200 hover:bg-amber-950/60 disabled:opacity-40">
+          {busy === "scan" ? "Scanning eBay…" : `Scan eBay now${scanKeys.length ? ` (${scanKeys.length})` : ""}`}
+        </button>
+        {scanMsg && <span className="text-gray-400">{scanMsg}</span>}
         {picked.size > 0 && <button onClick={() => setPicked(new Set())} className="text-indigo-300 hover:text-indigo-200">all cards ({picked.size} ticked)</button>}
         {toCheck.length > 0 && <CheckAll listingIds={toCheck} />}
         <ChainCheck listingIds={toAI} />
