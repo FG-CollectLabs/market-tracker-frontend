@@ -55,6 +55,8 @@ function GraderCard({ id, g, onChange }: { id: string; g: Grader; onChange: (g: 
               <th className="text-right py-1 pr-3 font-medium">Fee per card</th>
               <th className="text-right py-1 pr-3 font-medium" title="Most a card can be worth for this tier; 0 = no cap">Max value</th>
               <th className="text-right py-1 pr-3 font-medium" title="Calendar days, door to door">Turnaround</th>
+              <th className="text-right py-1 pr-3 font-medium" title="Cards per account per month (PSA Bulk: 50); 0 = no limit. A capped tier is still the route when it's cheapest; the Pricing API lists the uncapped tiers as alternatives">Monthly cap</th>
+              <th className="text-right py-1 pr-3 font-medium" title="Smallest submission (PSA Bulk: 15); for reference">Min cards</th>
               <th />
             </tr>
           </thead>
@@ -73,6 +75,14 @@ function GraderCard({ id, g, onChange }: { id: string; g: Grader; onChange: (g: 
                       onChange={(e) => setTier(i, { turnaround_days: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
                     days
                   </span>
+                </td>
+                <td className="py-1.5 pr-3 text-right">
+                  <input type="number" min={0} max={100000} value={t.monthly_cap ?? 0} className={`${inputCls} w-16`}
+                    onChange={(e) => setTier(i, { monthly_cap: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+                </td>
+                <td className="py-1.5 pr-3 text-right">
+                  <input type="number" min={0} max={10000} value={t.min_cards ?? 0} className={`${inputCls} w-14`}
+                    onChange={(e) => setTier(i, { min_cards: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
                 </td>
                 <td className="py-1.5 text-right">
                   <button onClick={() => onChange({ ...g, tiers: g.tiers.filter((_, j) => j !== i) })} disabled={g.tiers.length <= 1}
