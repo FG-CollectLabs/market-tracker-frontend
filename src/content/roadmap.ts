@@ -124,7 +124,7 @@ export const PHASES: Phase[] = [
       { title: "More agent jobs: watchlist / owned re-checks, weekly category briefs, deep dives, research refresh", status: "next",
         detail: "New purposes go through the FGL worker pool like the rest (cheapest model, a daily cap, registered with Watchtower)." },
       { title: "AI jobs on the FGL worker pool", status: "done",
-        detail: "2026-12-07: agent jobs moved off agent1/agent2 onto claude-workernode-1/2/3 (AI jobs contract): LAN-only worker API, token + allowlist, purposes with daily caps, meta and outcome per job, job ledger on the workers. The dormant lot scout (direct Anthropic API) was removed." },
+        detail: "2026-12-07: agent jobs moved off agent1/agent2 onto claude-workernode-1/2/3, run by fgl-ai-worker (AI jobs contract): LAN-only worker API, token + allowlist, purposes with daily caps, meta and outcome per job, job ledger on the workers. The dormant lot scout (direct Anthropic API) was removed." },
       { title: "Right-size the homelab: tracker off the 1-core LXC 109", status: "next" },
       { title: "Agent tools for the portfolio", status: "later", detail: "MCP tools to read owned cards and the hold / sell analysis." },
       { title: "Everything back up after a power outage", status: "next",

@@ -299,7 +299,7 @@ export const PUBLISHED: PublishedApi[] = [
     name: "AI worker API",
     summary: "The FGL worker pool (claude-workernode-1/2/3) claims the tracker's AI jobs here over the LAN (deal vetting, data triage, art tagging, connected-art research, Timing analyses) and posts each result with its meta (model, tokens, cost, account label). Not reachable through Cloudflare. The tracker holds no LLM key.",
     auth: "worker",
-    consumers: ["FGL worker pool: claude-workernode-1 / 2 / 3 (192.168.86.219 · .220 · .221)"],
+    consumers: ["FGL worker pool: fgl-ai-worker on claude-workernode-1 / 2 / 3 (192.168.86.219 · .222 · .221)"],
     groups: [
       {
         title: "Jobs (AI jobs contract)",
@@ -308,6 +308,7 @@ export const PUBLISHED: PublishedApi[] = [
           g("POST", "/api/v1/worker/jobs/{id}/result", "{worker, model, output, meta}"),
           g("POST", "/api/v1/worker/jobs/{id}/fail", "no retry"),
           g("POST", "/api/v1/worker/jobs/{id}/release", "usage limit: back on the queue after 15 min"),
+          g("GET", "/api/v1/worker/jobs/{id}/images/{name}", "a claimed job's image (art tags), proxied from the catalog CDN"),
           g("POST", "/api/v1/worker/heartbeat", "optional: keeps long jobs claimed"),
         ],
       },
@@ -382,7 +383,7 @@ export const CONSUMED: ConsumedGroup[] = [
     title: "Your data and AI",
     apis: [
       { name: "FGL owned-cards API", host: "api.futuregadgetlabs.com", what: "What you own: grader, grade, label, quantity, certs. Daily.", via: "sync-owned", auth: "FGL_OWNED_CARDS_URL + owned-cards token" },
-      { name: "Claude (via the FGL worker pool)", host: "LAN: claude-workernode-1/2/3", what: "AI jobs only: the pool claims them from /api/v1/worker and runs claude -p on its own subscriptions. The tracker never calls Claude or the Anthropic API and holds no key.", via: "internal/jobs (pool.go)", auth: "MARKET_TRACKER_WORKER_TOKEN (the pool's, to call us)" },
+      { name: "Claude (via the FGL worker pool)", host: "LAN: claude-workernode-1/2/3", what: "AI jobs only: the pool claims them from /api/v1/worker and fgl-ai-worker runs claude -p on its own subscriptions. The tracker never calls Claude or the Anthropic API and holds no key.", via: "internal/jobs (pool.go)", auth: "MARKET_TRACKER_WORKER_TOKEN (the pool's, to call us)" },
       { name: "Discord webhooks", host: "discord.com", what: "Collector Crypt alerts out.", via: "collectorcrypt", auth: "CC_DISCORD_WEBHOOK_URL" },
     ],
   },
