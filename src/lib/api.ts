@@ -823,6 +823,8 @@ export interface ServiceTier {
   fee_cents: number;
   max_value_cents: number; // 0 = no cap
   turnaround_days: number;
+  monthly_cap?: number; // cards per account per month (PSA Bulk: 50); 0 / absent = none
+  min_cards?: number; // smallest submission (PSA Bulk: 15)
 }
 
 export interface Grader {
