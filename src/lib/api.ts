@@ -4873,3 +4873,23 @@ export function setHunting(displayKeys: string[], hunting: boolean): Promise<{ u
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_keys: displayKeys, hunting }),
   });
 }
+
+// ---- Pop tables pasted by hand ------------------------------------------------
+// A set's pop table copied from a page open in your browser (PSA's pop
+// report, PokeInvest, ...) → stored as the set's gem rates. save false: preview.
+export interface PastePopRow {
+  line: number; text: string; name: string; number: string; total: number; tens: number;
+  nine?: number; nine_five?: number; pristine?: number;
+}
+export interface PastePopMatch extends PastePopRow {
+  display_key: string; catalog_name: string; stored_total?: number; stored_tens?: number; stored_week?: string;
+}
+export interface PastePopResult {
+  game: string; set_code: string; grader: "psa" | "cgc"; week: string; as_of: string; catalog_cards: number;
+  matched: PastePopMatch[] | null;
+  unmatched: (PastePopRow & { why: string; candidates?: { display_key: string; name: string; number: string }[] })[] | null;
+  skipped_lines: string[] | null; smaller_than_stored: number; saved: boolean; rows_written?: number;
+}
+export function pastePop(body: { game: string; set_code: string; grader?: "psa" | "cgc"; as_of?: string; source_url?: string; text: string; save: boolean }): Promise<PastePopResult> {
+  return adminFetch(`/v1/admin/graded/paste-pop`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
