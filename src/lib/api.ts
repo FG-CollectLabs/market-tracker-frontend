@@ -1373,6 +1373,7 @@ export interface KindConfig {
   effort?: "low" | "medium" | "high";
   max_items?: number;
   timeout_s?: number;
+  daily_cap?: number; // agent kinds: most jobs a UTC day (0 = the purpose's default)
 }
 
 export interface TierRules {

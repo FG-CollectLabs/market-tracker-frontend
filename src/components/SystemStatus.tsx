@@ -10,7 +10,7 @@ const GROUPS: { key: SystemCheck["group"]; title: string; sub: string }[] = [
   { key: "edge", title: "Public edge", sub: "What users hit: Cloudflare in front of the API, GitHub Pages for the site" },
   { key: "lxc109", title: "LXC 109 · app server (proxmox5)", sub: "Docker: the API, the job worker and scheduler, the other FG services" },
   { key: "lxc106", title: "LXC 106 · database (proxmox5)", sub: "Postgres 15, database market_tracker" },
-  { key: "agents", title: "Agent hosts", sub: "Claude Code workers on the two subscription accounts (deal vetting, data triage, art tags)" },
+  { key: "agents", title: "AI worker pool", sub: "fgl-ai-worker on claude-workernode-1/2/3 (.219, .222, .221; run by Watchtower): claim the tracker's AI jobs over the LAN, one subscription each" },
   { key: "jobs", title: "Job queue", sub: "Work the workers claim, by kind" },
   { key: "data", title: "Data feeds", sub: "Each ingest's last success against how often it should run" },
 ];
@@ -117,7 +117,7 @@ export default function SystemStatus() {
             ["Backend (market-tracker-backend, branch master)", ["Merge a PR", "GitHub Actions: build the Docker image", "Docker Hub: philwin/market-tracker-backend:<commit>", "Deploy runner on LXC 109: pull, recreate API + worker, health check, prune old images", "Live at market.futuregadgetlabs.com (Cloudflare)"]],
             ["Frontend (market-tracker-frontend, branch main)", ["Merge a PR", "GitHub Actions: build the site", "GitHub Pages", "Live at market-tracker-coverage.futuregadgetlabs.com"]],
             ["Database migrations", ["PR adds migrations/NNNN_*.sql", "Run by hand as postgres on LXC 106 (goose_db_version records it)", "Merge after it's applied"]],
-            ["Agent workers", ["Worker script served by the API", "Re-downloaded by hand on each agent host (not self-updating)", "systemd user service, restarts on its own"]],
+            ["AI worker pool", ["Worker containers run by the pool owner (Watchtower), not deployed from here", "Runs fgl-ai-worker (Watchtower's repo); this repo keeps fgl_agent_worker.py as a fallback (WORKERS.md)", "LAN-only worker API; token + allowlist in /etc/market-tracker/env"]],
             ["Scraper (sellthrough-analyzer)", ["Merge a PR", "Rebuilds its own sellthrough-worker container on LXC 109"]],
           ].map(([title, steps]) => (
             <div key={title as string}>
