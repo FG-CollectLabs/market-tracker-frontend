@@ -1,3 +1,4 @@
+import PopPaste from "../components/PopPaste";
 import AICheck from "../components/AICheck";
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import WatchButton from "../components/WatchButton";
@@ -32,6 +33,7 @@ import {
   type PopSummary,
   type SalesSummary,
   type SourceFreshness,
+  type SetRow,
   type TrackedCard,
   type TrackedResponse,
 } from "../lib/api";
@@ -233,7 +235,7 @@ const RECHECK_NOTE: Record<string, string> = {
 
 // One source's card: how fresh its data is, and "recheck now" (queued ahead
 // of the schedule; one set's page only, not eBay).
-function FreshnessStrip({ sources, code, onChange }: { sources: Record<string, SourceFreshness>; code?: string; onChange: () => void }) {
+function FreshnessStrip({ sources, code, onChange, set }: { sources: Record<string, SourceFreshness>; code?: string; onChange: () => void; set?: SetRow | null }) {
   const order = ["pricecharting", "psa_pop", "cgc_pop", "ebay", "fanatics"];
   const session = useSession();
   const [busy, setBusy] = useState<string | null>(null);
@@ -285,6 +287,10 @@ function FreshnessStrip({ sources, code, onChange }: { sources: Record<string, S
                   className="ml-auto px-1.5 rounded border border-gray-700 text-gray-300 hover:text-white hover:border-indigo-500 disabled:opacity-50 print:hidden">
                   {busy === src ? "…" : "↻ Recheck"}
                 </button>
+              )}
+              {session && code && (src === "psa_pop" || src === "cgc_pop") && (
+                <PopPaste game="pokemon" code={code} setName={set?.name} psaUrl={set?.external_ids?.psa_pop_url} cgcUrl={set?.external_ids?.cgc_pop_url}
+                  grader={src === "psa_pop" ? "psa" : "cgc"} label="⎘ Paste" />
               )}
             </div>
             <div className="text-gray-500 mt-0.5">newest data: {ago(f.latest_data_at)}</div>
@@ -935,6 +941,7 @@ export default function TrackedPage() {
   // /browse/:code shows one set; /tracked shows every tracked card.
   const { code } = useParams<{ code?: string }>();
   const [setName, setSetName] = useState<string | null>(null);
+  const [setRow, setSetRow] = useState<SetRow | null>(null);
   const [windowDays, setWindowDays] = useState(30);
   const [data, setData] = useState<TrackedResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -990,7 +997,7 @@ export default function TrackedPage() {
 
   useEffect(() => {
     setSetName(null);
-    if (code) fetchSet("pokemon", code).then((s) => setSetName(s.name)).catch(() => setSetName(code));
+    if (code) fetchSet("pokemon", code).then((s) => { setSetName(s.name); setSetRow(s); }).catch(() => setSetName(code));
   }, [code]);
 
   // Buy windows: this set's (or every set's, on /tracked).
@@ -1131,7 +1138,7 @@ export default function TrackedPage() {
         </div>
       </div>
 
-      {data && <FreshnessStrip sources={data.sources} code={code} onChange={reloadData} />}
+      {data && <FreshnessStrip sources={data.sources} code={code} onChange={reloadData} set={setRow} />}
 
       {setWin && (
         <div className="mb-3">
