@@ -19,11 +19,15 @@ const AGENT_INFO: Record<string, { label: string; hint: string }> = {
   agent_deal_vetting: { label: "Deal vetting", hint: "Reads the top slab deals' live listings for anything that isn't the card, grade, printing or condition the deal assumes." },
   agent_data_triage: { label: "Data triage", hint: "Explains unmatched owned cards and PriceCharting prices our sales overruled, with the exact fix." },
 };
+// The worker pool's model aliases (it runs the current version of each).
+// Cheapest that's good enough: Haiku for triage and vetting.
 const MODELS = [
-  { id: "claude-haiku-4-5", label: "Haiku 4.5" },
-  { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
-  { id: "claude-opus-5-5", label: "Opus 5.5" },
+  { id: "haiku", label: "Haiku" },
+  { id: "sonnet", label: "Sonnet" },
+  { id: "opus", label: "Opus" },
 ];
+// Older saved settings hold full model ids: show them as their alias.
+const modelAlias = (m?: string) => (m ? (m.match(/haiku|sonnet|opus/)?.[0] ?? m) : "haiku");
 const VERDICT_CLS: Record<string, string> = {
   ok: "text-green-400", flag: "text-amber-300", fix: "text-amber-300", info: "text-sky-300",
 };
@@ -280,8 +284,9 @@ export default function AutomationPage() {
           <div>
             <h2 className="text-sm font-semibold text-gray-100">Agents</h2>
             <p className="text-xs text-gray-500 max-w-3xl">
-              Claude agent workers on your subscriptions (claude -p on the agent hosts). The server gathers the facts; the agent judges them and
-              returns structured findings. Prices and math never move to the agent.
+              AI jobs run on the FGL worker pool (claude-workernode-1/2/3, one subscription each), which claims them over the LAN; the
+              tracker holds no LLM key. The server gathers the facts; the agent judges them and returns structured findings. Prices and
+              math never move to the agent. Each job keeps its model, tokens, cost and account label.
             </p>
           </div>
           <label className="flex items-center gap-2 text-xs text-gray-300" title="primary first: the secondary account only works when the primary is offline, paused on a usage limit or full">
@@ -324,7 +329,7 @@ export default function AutomationPage() {
                   <span className="inline-flex rounded border border-gray-700 overflow-hidden">
                     {MODELS.map((m) => (
                       <button key={m.id} onClick={() => setKind(k, { model: m.id })}
-                        className={`px-2 py-0.5 ${c.model === m.id ? "bg-indigo-700 text-white" : "bg-gray-950 text-gray-400 hover:text-gray-200"}`}>{m.label}</button>
+                        className={`px-2 py-0.5 ${modelAlias(c.model) === m.id ? "bg-indigo-700 text-white" : "bg-gray-950 text-gray-400 hover:text-gray-200"}`}>{m.label}</button>
                     ))}
                   </span>
                   <label className="flex items-center gap-1">effort
@@ -338,6 +343,9 @@ export default function AutomationPage() {
                   <label className="flex items-center gap-1">daily at
                     <input type="number" min={0} max={23} value={c.daily_hour_utc ?? 0} className={`${inputCls} w-14`}
                       onChange={(e) => setKind(k, { daily_hour_utc: Number(e.target.value) || 0 })} />:00 UTC</label>
+                  <label className="flex items-center gap-1" title="Most jobs of this kind a UTC day, scheduled and manual together; 0 = the default cap">cap
+                    <input type="number" min={0} max={500} value={c.daily_cap ?? 0} className={`${inputCls} w-14`}
+                      onChange={(e) => setKind(k, { daily_cap: Math.max(0, Number(e.target.value) || 0) })} />/day</label>
                   {session && <button onClick={() => run({ kind: k })} className="text-indigo-300 hover:text-indigo-200">Run now</button>}
                 </div>
               </div>

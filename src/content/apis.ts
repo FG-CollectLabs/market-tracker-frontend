@@ -12,7 +12,7 @@ export const AUTH: Record<AuthKind, { label: string; cls: string; detail: string
     detail: "Bearer ADMIN_API_TOKEN (CI, scrapers, MCP) or a Google sign-in (Firebase) on ADMIN_ALLOWED_EMAILS.",
   },
   token: { label: "Read token", cls: "bg-sky-950/60 text-sky-300 border-sky-900", detail: "Its own read-only Bearer token; admin auth works too." },
-  worker: { label: "Worker token", cls: "bg-indigo-950/60 text-indigo-300 border-indigo-900", detail: "Bearer AGENT_WORKER_TOKEN." },
+  worker: { label: "Worker token", cls: "bg-indigo-950/60 text-indigo-300 border-indigo-900", detail: "Bearer MARKET_TRACKER_WORKER_TOKEN, and only from the worker pool's LAN addresses (MARKET_TRACKER_WORKER_ALLOWLIST); never through Cloudflare." },
 };
 
 export interface Endpoint {
@@ -296,20 +296,26 @@ export const PUBLISHED: PublishedApi[] = [
   },
   {
     id: "worker",
-    name: "Agent worker API",
-    summary: "The claude -p agent workers poll here for jobs (deal vetting, data triage, art tags), heartbeat, and post results. The worker script itself downloads from files/.",
+    name: "AI worker API",
+    summary: "The FGL worker pool (claude-workernode-1/2/3) claims the tracker's AI jobs here over the LAN (deal vetting, data triage, art tagging, connected-art research, Timing analyses) and posts each result with its meta (model, tokens, cost, account label). Not reachable through Cloudflare. The tracker holds no LLM key.",
     auth: "worker",
-    consumers: ["Agent 1 (CT 115, primary account)", "Agent 2 (backup account)"],
+    consumers: ["FGL worker pool: claude-workernode-1 / 2 / 3 (192.168.86.219 · .220 · .221)"],
     groups: [
       {
-        title: "Jobs",
+        title: "Jobs (AI jobs contract)",
         endpoints: [
-          g("POST", "/v1/worker/agent/heartbeat"),
+          g("POST", "/api/v1/worker/claim", "{worker, info} → {job} or {job: null}"),
+          g("POST", "/api/v1/worker/jobs/{id}/result", "{worker, model, output, meta}"),
+          g("POST", "/api/v1/worker/jobs/{id}/fail", "no retry"),
+          g("POST", "/api/v1/worker/jobs/{id}/release", "usage limit: back on the queue after 15 min"),
+          g("POST", "/api/v1/worker/heartbeat", "optional: keeps long jobs claimed"),
+        ],
+      },
+      {
+        title: "Legacy (agent1/agent2; off once AGENT_WORKER_TOKEN is removed)",
+        endpoints: [
           g("POST", "/v1/worker/agent/claim"),
-          g("POST", "/v1/worker/agent/jobs/{id}/result"),
-          g("POST", "/v1/worker/agent/jobs/{id}/fail"),
-          g("POST", "/v1/worker/agent/jobs/{id}/release"),
-          g("GET", "/v1/worker/agent/files/{name}", "public: the worker script"),
+          g("GET", "/v1/worker/agent/files/{name}", "public: the worker script (fgl_agent_worker.py) and its unit"),
         ],
       },
     ],
@@ -347,7 +353,7 @@ export const CONSUMED: ConsumedGroup[] = [
       { name: "Fanatics Collect: sales history", host: "sales-history-api.services.fanaticscollect.com", what: "Sold history (hammer; all-in = hammer + 20% premium).", via: "fgl-worker, ingest-fanatics, MCP fanatics_refresh" },
       { name: "Fanatics Collect: listings", host: "Algolia index (app.fanaticscollect.com)", what: "Live Buy Nows and weekly / premier auctions with close times, photos and cert (serial).", via: "fgl-worker, snipe pulse" },
       { name: "Apify", host: "api.apify.com", what: "Fallback for Fanatics sold history when the API fails. Monthly spend cap checked before each call.", via: "internal/fanatics", auth: "APIFY_TOKEN" },
-      { name: "eBay Browse API", host: "api.ebay.com", what: "Auctions of watched cards (every 3 h) and lot scouting.", via: "ingest-ebay, lot-scout", auth: "EBAY_CLIENT_ID / EBAY_CLIENT_SECRET" },
+      { name: "eBay Browse API", host: "api.ebay.com", what: "Auctions of watched cards (every 3 h), hunting scans and seller sweeps.", via: "ingest-ebay, fgl-worker", auth: "EBAY_CLIENT_ID / EBAY_CLIENT_SECRET" },
       { name: "CompsAPI", host: "api.compsapi.com", what: "eBay sold comps.", via: "ingest-comps", auth: "COMPSAPI_API_KEY" },
       { name: "PokemonPriceTracker", host: "www.pokemonpricetracker.com/api/v2", what: "Price observations on the free daily allowance.", via: "ingest-comps", auth: "POKEMONPRICETRACKER_API_KEY" },
       { name: "PokeTrace", host: "api.poketrace.com/v1", what: "Price observations on the free daily allowance.", via: "ingest-comps", auth: "POKETRACE_API_KEY" },
@@ -376,8 +382,8 @@ export const CONSUMED: ConsumedGroup[] = [
     title: "Your data and AI",
     apis: [
       { name: "FGL owned-cards API", host: "api.futuregadgetlabs.com", what: "What you own: grader, grade, label, quantity, certs. Daily.", via: "sync-owned", auth: "FGL_OWNED_CARDS_URL + owned-cards token" },
-      { name: "Anthropic Messages API", host: "api.anthropic.com", what: "Claude Haiku reads eBay lot listings for the lot scout. The agent workers use claude -p on subscriptions instead.", via: "lot-scout", auth: "LOT_SCOUT_ANTHROPIC_API_KEY" },
-      { name: "Discord webhooks", host: "discord.com", what: "Collector Crypt and lot scout alerts out.", via: "collectorcrypt, lot-scout", auth: "CC_DISCORD_WEBHOOK_URL, LOT_SCOUT_DISCORD_WEBHOOK_URL" },
+      { name: "Claude (via the FGL worker pool)", host: "LAN: claude-workernode-1/2/3", what: "AI jobs only: the pool claims them from /api/v1/worker and runs claude -p on its own subscriptions. The tracker never calls Claude or the Anthropic API and holds no key.", via: "internal/jobs (pool.go)", auth: "MARKET_TRACKER_WORKER_TOKEN (the pool's, to call us)" },
+      { name: "Discord webhooks", host: "discord.com", what: "Collector Crypt alerts out.", via: "collectorcrypt", auth: "CC_DISCORD_WEBHOOK_URL" },
     ],
   },
   {

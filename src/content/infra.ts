@@ -41,7 +41,7 @@ export const INFRA_ZONES: InfraZone[] = [
   { label: "Apps that use the tracker", x: 20, y: 12, w: 880, h: 92 },
   { label: "Proxmox homelab", x: 20, y: 196, w: 880, h: 360, outer: true },
   { label: "LXC 109 · fg-market-app (Docker) · serving", x: 40, y: 222, w: 520, h: 84 },
-  { label: "Agent hosts", x: 580, y: 222, w: 300, h: 84 },
+  { label: "AI worker pool (LAN)", x: 580, y: 222, w: 300, h: 84 },
   { label: "LXC 106 · pg-market-tracker", x: 40, y: 322, w: 400, h: 84 },
   { label: "LXC 102", x: 480, y: 322, w: 400, h: 84 },
   { label: "LXC 109 · jobs", x: 40, y: 432, w: 840, h: 104 },
@@ -62,12 +62,11 @@ export const INFRA_NODES: InfraNode[] = [
   { id: "cf", kind: "edge", x: 40, y: 128, w: 840, h: 44, label: "Cloudflare · market.futuregadgetlabs.com", sub: ["public HTTPS edge for the API"], detail: "Every outside caller, including the apps on LXC 109 that use the public URL, reaches the API through Cloudflare. It 403s default Python user agents, so workers send their own." },
 
   // LXC 109 serving
-  { id: "api", kind: "serve", x: 60, y: 244, w: 230, h: 52, label: "market-tracker API", sub: ["Go · :8080 · /v1/*"], detail: "market-tracker-backend: public reads, admin writes, Pricing API, graded-copy feed, agent worker API, system status. Deployed on merge to master." },
+  { id: "api", kind: "serve", x: 60, y: 244, w: 230, h: 52, label: "market-tracker API", sub: ["Go · :8080 · /v1/*"], detail: "market-tracker-backend: public reads, admin writes, Pricing API, graded-copy feed, the AI job queue the worker pool claims (LAN only), system status. Holds no LLM key. Deployed on merge to master." },
   { id: "siblings", kind: "serve", x: 310, y: 244, w: 230, h: 52, label: "Sibling apps", sub: ["grading predictor :8084, graded", "lister :8082, EV :8081, pack EV :8090"], detail: "Other FG services on the same Docker host (also listing tool :8087, tcgcsv-proxy :8088). The API's system status probes their /healthz. The grading predictor pulls the graded-copy feed and catalog." },
 
-  // Agent hosts
-  { id: "agent1", kind: "agent", x: 596, y: 244, w: 134, h: 52, label: "Agent 1", sub: ["CT 115 · primary"], detail: "claude -p worker on the primary subscription. Polls /v1/worker/agent for deal vetting, data triage and art-tag jobs." },
-  { id: "agent2", kind: "agent", x: 742, y: 244, w: 124, h: 52, label: "Agent 2", sub: ["backup account"], detail: "claude -p worker on the backup subscription; takes jobs when agent 1 is busy or down." },
+  // AI worker pool
+  { id: "pool", kind: "agent", x: 596, y: 244, w: 270, h: 52, label: "AI worker pool", sub: ["claude-workernode-1 / 2 / 3", "192.168.86.219 · .220 · .221"], detail: "The FGL worker pool (run by Watchtower): one Claude subscription per container. Claims the tracker's AI jobs (deal vetting, data triage, art tagging, connected-art research, Timing analyses) straight over the LAN on /api/v1/worker/*, never through Cloudflare, with MARKET_TRACKER_WORKER_TOKEN; the API only accepts the addresses in MARKET_TRACKER_WORKER_ALLOWLIST (/etc/market-tracker/env on LXC 109). Results come back to the API; each job's model, tokens, cost and account label are stored with it." },
 
   // Data
   { id: "pg", kind: "data", x: 60, y: 344, w: 360, h: 52, label: "Postgres · market_tracker", sub: ["cards, sales, listings, snapshots, owned, watchlist, job queue"], detail: "The tracker's only database. Migrations (goose) are run by hand on LXC 106." },
@@ -76,7 +75,7 @@ export const INFRA_NODES: InfraNode[] = [
   // Jobs
   { id: "sell", kind: "job", x: 60, y: 456, w: 190, h: 64, label: "Sell-through worker", sub: ["Python · pop scrapes", "→ admin API writes"], detail: "sellthrough-analyzer's worker: PSA (GemRate) and CGC pops, listing snapshots. Writes through the admin API." },
   { id: "worker", kind: "job", x: 270, y: 456, w: 190, h: 64, label: "fgl-worker", sub: ["job queue + scheduler", "hot / warm / cold tiers"], detail: "Claims jobs from Postgres every 5 minutes: Fanatics history and listings per tier, daily owned-cards sync, Collector Crypt sweeps. Configured on the Automation page." },
-  { id: "ingest", kind: "job", x: 480, y: 456, w: 190, h: 64, label: "Ingest jobs", sub: ["docker run per schedule", "prices, eBay, comps, catalog"], detail: "One-shot containers from ingest.yml: ingest-prices, backfill-pricecharting, ingest-ebay (every 3 h), ingest-comps (daily), ingest-depth, import-en / -jp, import-pullrates, lot-scout, suggest-watch." },
+  { id: "ingest", kind: "job", x: 480, y: 456, w: 190, h: 64, label: "Ingest jobs", sub: ["docker run per schedule", "prices, eBay, comps, catalog"], detail: "One-shot containers from ingest.yml: ingest-prices, backfill-pricecharting, ingest-ebay (every 3 h), ingest-comps (daily), ingest-depth, import-en / -jp, import-pullrates, suggest-watch." },
   { id: "runners", kind: "job", x: 690, y: 456, w: 170, h: 64, label: "GitHub runners", sub: ["homelab: ingests", "deploy: redeploys"], detail: "Two self-hosted runners on LXC 109: fg-market-lxc109 (homelab label) runs the scheduled ingests one at a time; fg-market-lxc109-deploy redeploys the API so deploys never queue behind ingests." },
 
   // Build & deploy
@@ -92,7 +91,7 @@ export const INFRA_NODES: InfraNode[] = [
   { id: "s-ebay", kind: "source", x: src(5), y: SRC_Y, w: SRC_W, h: SRC_H, label: "eBay & comps", sub: ["eBay, CompsAPI,", "PPT, PokeTrace"], detail: "eBay auctions of watched cards (Browse API), sold comps (CompsAPI), and price observations from PokemonPriceTracker and PokeTrace free tiers." },
   { id: "s-tcgp", kind: "source", x: src(6), y: SRC_Y, w: SRC_W, h: SRC_H, label: "TCGplayer & co.", sub: ["TCGplayer, TCGCSV,", "CK, Manapool"], detail: "TCGplayer listings and depth, TCGCSV sealed prices, Card Kingdom prices, Manapool depth." },
   { id: "s-cat", kind: "source", x: src(7), y: SRC_Y, w: SRC_W, h: SRC_H, label: "Catalogs", sub: ["TCGdex, Scryfall,", "ThePriceDex"], detail: "TCGdex for EN and JP sets and cards; Scryfall for Magic; ThePriceDex pull rates (monthly)." },
-  { id: "s-ai", kind: "source", x: src(8), y: SRC_Y, w: SRC_W, h: SRC_H, label: "Anthropic API", sub: ["Claude Haiku", "lot scout"], detail: "The lot scout sends eBay lot listings to Claude Haiku to read them. The agent workers use claude -p on subscriptions, not this API." },
+  { id: "s-ai", kind: "source", x: src(8), y: SRC_Y, w: SRC_W, h: SRC_H, label: "Claude", sub: ["subscriptions, via", "the worker pool only"], detail: "Only the worker pool's containers run Claude (claude -p, one subscription each). The tracker itself never calls Claude or the Anthropic API and holds no key." },
 ];
 
 // Arrows point from caller to callee: who makes the request.
@@ -102,8 +101,7 @@ export const INFRA_EDGES: InfraEdge[] = [
   { from: "mcp", to: "cf" },
   { from: "apps", to: "cf" },
   { from: "cf", to: "api" },
-  { from: "agent1", to: "cf", label: "/v1/worker/agent" },
-  { from: "agent2", to: "cf" },
+  { from: "pool", to: "api", label: "/api/v1/worker · LAN", points: [[731, 244], [731, 210], [175, 210], [175, 244]], labelAt: [450, 210] },
   { from: "siblings", to: "cf", label: "feed, catalog, prices" },
   { from: "api", to: "pg" },
   { from: "siblings", to: "pg102" },
@@ -122,5 +120,5 @@ export const INFRA_EDGES: InfraEdge[] = [
   { from: "ingest", to: "s-ebay" },
   { from: "ingest", to: "s-tcgp" },
   { from: "ingest", to: "s-cat" },
-  { from: "ingest", to: "s-ai", dashed: true },
+  { from: "pool", to: "s-ai", label: "claude -p", points: [[866, 280], [892, 280], [892, 590], [1114, 590], [1114, 648]], labelAt: [1000, 590] },
 ];
