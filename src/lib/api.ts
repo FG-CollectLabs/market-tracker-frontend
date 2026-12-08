@@ -3538,7 +3538,7 @@ export function refreshGradeOdds(id: number): Promise<GradeOdds> {
 
 // "Check centering for all": never-sent listings (2+ photos) go to the
 // grading predictor in the background, up to 300 per call.
-export function bulkCheckGradeOdds(listingIds: string[], source: "ebay" | "cc" = "ebay"): Promise<{ queued: number; already_checked: number; no_photos: number; over_limit: number; limit: number; prices?: PriceRefreshQueued }> {
+export function bulkCheckGradeOdds(listingIds: string[], source: "ebay" | "cc" | "tcgplayer" = "ebay"): Promise<{ queued: number; already_checked: number; no_photos: number; over_limit: number; limit: number; prices?: PriceRefreshQueued }> {
   return adminFetch(`/v1/admin/grade-odds/listings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, listing_ids: listingIds }) });
 }
 
@@ -4867,6 +4867,19 @@ export interface HuntScanResult {
 export function scanHunting(displayKeys: string[]): Promise<HuntScanResult> {
   return adminFetch(`/v1/admin/watchlist/hunting/scan`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_keys: displayKeys }),
+  });
+}
+// Hunt a card by its TCGplayer link: the product's card joins the hunting
+// list and its listings with photos are read now (then every 4 hours); each
+// one is pre-graded as one copy from its first two photos.
+export interface HuntTCGplayerResult {
+  display_key: string; name: string; product_id: string; hunting: boolean;
+  tcgplayer: { products: number; listings: number; new: number; ended: number };
+  scan_error?: string;
+}
+export function huntTCGplayer(url: string): Promise<HuntTCGplayerResult> {
+  return adminFetch(`/v1/admin/watchlist/hunting/tcgplayer`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),
   });
 }
 export function setHunting(displayKeys: string[], hunting: boolean): Promise<{ updated: number }> {

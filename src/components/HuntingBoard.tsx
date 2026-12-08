@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { fetchHunting, scanHunting, setHunting, type HitReview, type HuntingBoard as Board, type HuntingCopy } from "../lib/api";
+import { fetchHunting, huntTCGplayer, scanHunting, setHunting, type HitReview, type HuntingBoard as Board, type HuntingCopy } from "../lib/api";
 import { Spinner, ErrorMsg } from "./Spinner";
 import ActionCell, { ShowFilter, countShows, showOf, type Show } from "./ActionCell";
 import GradeOddsBadge from "./GradeOddsBadge";
@@ -28,7 +28,10 @@ function aiBucket(x: HuntingCopy): Exclude<AIFilter, "" | "clean"> {
 }
 const aiPass = (x: HuntingCopy, f: AIFilter) =>
   !f || (f === "clean" ? x.grade_odds?.ai?.state === "clean" : aiBucket(x) === f);
-const gradableRaw = (x: HuntingCopy) => x.source === "ebay" && x.grade_key === "raw" && x.image_count >= 2;
+// Sources whose raw copies are pre-graded from their photos (TCGplayer: listings with photos).
+type OddsSource = "ebay" | "tcgplayer";
+const oddsSource = (x: HuntingCopy): x is HuntingCopy & { source: OddsSource } => x.source === "ebay" || x.source === "tcgplayer";
+const gradableRaw = (x: HuntingCopy) => oddsSource(x) && x.grade_key === "raw" && x.image_count >= 2;
 
 function endsIn(iso: string | null, now: number) {
   if (!iso) return "";
@@ -75,8 +78,9 @@ export default function HuntingBoard() {
     return m;
   }, [byShow]);
   const shown = byShow.filter((x) => aiPass(x, ai));
-  const toCheck = shown.filter((x) => gradableRaw(x) && !x.grade_odds).map((x) => x.listing_id);
-  const toAI = shown.filter((x) => gradableRaw(x) && aiBucket(x) === "not").map((x) => x.listing_id);
+  const idsOf = (src: OddsSource, f: (x: HuntingCopy) => boolean) => shown.filter((x) => x.source === src && gradableRaw(x) && f(x)).map((x) => x.listing_id);
+  const toCheck = idsOf("ebay", (x) => !x.grade_odds), toCheckTCG = idsOf("tcgplayer", (x) => !x.grade_odds);
+  const toAI = idsOf("ebay", (x) => aiBucket(x) === "not"), toAITCG = idsOf("tcgplayer", (x) => aiBucket(x) === "not");
 
   const [scanMsg, setScanMsg] = useState("");
   const scanKeys = picked.size ? [...picked] : [];
@@ -91,6 +95,20 @@ export default function HuntingBoard() {
     } catch (e) { setScanMsg(`Scan failed: ${e instanceof Error ? e.message : String(e)}`); } finally { setBusy(""); }
   };
 
+  const [tcgURL, setTcgURL] = useState("");
+  const [tcgMsg, setTcgMsg] = useState("");
+  const addTCG = async () => {
+    setBusy("tcg"); setTcgMsg("");
+    try {
+      const r = await huntTCGplayer(tcgURL.trim());
+      const t = r.tcgplayer;
+      setTcgMsg(`Hunting ${r.name} (${r.display_key}) · ${t.listings} TCGplayer listings with photos${t.new ? `, ${t.new} new` : ""}`
+        + (r.scan_error ? ` · read failed: ${r.scan_error}` : " · pre-grades start within ~15 min"));
+      setTcgURL("");
+      load();
+    } catch (e) { setTcgMsg(`Failed: ${e instanceof Error ? e.message : String(e)}`); } finally { setBusy(""); }
+  };
+
   const unhunt = async (key: string) => {
     setBusy(key);
     try { await setHunting([key], false); load(); } catch (e) { setErr(String(e)); } finally { setBusy(""); }
@@ -103,7 +121,8 @@ export default function HuntingBoard() {
       <p className="text-gray-400 max-w-4xl">
         Cards you&apos;re actively hunting, more than watching: every live copy from any seller, auctions by end time, then Buy Now cheapest
         against the raw market. Their eBay searches run first every time, and their raw copies with a front and back photo go to the
-        pre-grader before anything else. Tick cards to see only their copies. Mark a card with <span className="text-amber-300">Hunt</span> on the Cards view.
+        pre-grader before anything else. TCGplayer listings with photos are read every 4 hours and each is pre-graded as one copy from its
+        photos. Tick cards to see only their copies. Mark a card with <span className="text-amber-300">Hunt</span> on the Cards view.
       </p>
       {b.cards.length === 0 ? <p className="text-gray-500">Nothing hunted yet.</p> : (
         <div className="overflow-x-auto">
@@ -159,6 +178,17 @@ export default function HuntingBoard() {
         </div>
       )}
 
+      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (tcgURL.trim()) addTCG(); }}>
+        <span className="text-gray-400">Hunt from a TCGplayer link</span>
+        <input value={tcgURL} onChange={(e) => setTcgURL(e.target.value)} placeholder="https://www.tcgplayer.com/product/712939/…"
+          className="w-96 max-w-full rounded border border-gray-700 bg-gray-950 px-2 py-1 text-gray-200 placeholder:text-gray-600" />
+        <button type="submit" disabled={busy === "tcg" || !/tcgplayer\.com\/product\/\d+/.test(tcgURL)}
+          title="Adds the product's card to the hunting list and reads its TCGplayer listings with photos now; each is pre-graded as one copy"
+          className="px-2 py-1 rounded border border-sky-800 text-sky-200 hover:bg-sky-950/60 disabled:opacity-40">
+          {busy === "tcg" ? "Reading TCGplayer…" : "Hunt + read photo listings"}
+        </button>
+        {tcgMsg && <span className="text-gray-400">{tcgMsg}</span>}
+      </form>
       <div className="flex flex-wrap items-center gap-3">
         <ShowFilter show={show} setShow={setShow} counts={counts} />
         <label className="flex items-center gap-1 text-gray-400">
@@ -183,6 +213,9 @@ export default function HuntingBoard() {
         {picked.size > 0 && <button onClick={() => setPicked(new Set())} className="text-indigo-300 hover:text-indigo-200">all cards ({picked.size} ticked)</button>}
         {toCheck.length > 0 && <CheckAll listingIds={toCheck} />}
         <ChainCheck listingIds={toAI} />
+        {toCheckTCG.length > 0 && <span className="text-sky-300/80">TCGplayer:</span>}
+        {toCheckTCG.length > 0 && <CheckAll listingIds={toCheckTCG} source="tcgplayer" />}
+        {toAITCG.length > 0 && <ChainCheck listingIds={toAITCG} source="tcgplayer" label="TCGplayer" compact />}
         <span className="text-gray-500">{shown.length} copies{b.truncated ? " (capped)" : ""}</span>
       </div>
 
@@ -212,7 +245,8 @@ export default function HuntingBoard() {
                     {x.url ? <a href={x.url} target="_blank" rel="noreferrer" className="text-gray-500 hover:text-indigo-300 line-clamp-1">{x.title ?? x.listing_id}</a>
                       : <span className="text-gray-500">{x.title}</span>}
                   </td>
-                  <td className="py-1 px-2 text-gray-400">{x.seller ?? x.source}</td>
+                  <td className="py-1 px-2 text-gray-400">{x.seller ?? x.source}
+                    {x.source === "tcgplayer" && <span className="ml-1 px-1 rounded border border-sky-800 text-[10px] text-sky-300" title="TCGplayer listing with the seller's own photos">TCGplayer</span>}</td>
                   <td className="py-1 px-2 text-right tabular-nums text-gray-200 whitespace-nowrap">
                     {usd(x.price_cents)}{x.shipping_cents > 0 && <span className="text-gray-500"> + {usd(x.shipping_cents)}</span>}
                   </td>
@@ -223,9 +257,9 @@ export default function HuntingBoard() {
                     {x.marketplace === "auction" ? <>{endsIn(x.ends_at, now)}{x.bid_count != null && <span className="text-gray-500"> · {x.bid_count} bids</span>}</> : <span className="text-gray-500">Buy Now</span>}
                   </td>
                   <td className="py-1 px-2">
-                    {x.source === "ebay" && x.grade_key === "raw"
-                      ? x.grade_odds ? <GradeOddsBadge o={x.grade_odds} compact /> : <span className="inline-flex flex-wrap items-center gap-x-2"><CheckCentering listingId={x.listing_id} photos={x.image_count} />
-                          {x.image_count >= 2 && <AICheck source="ebay" listingId={x.listing_id} />}</span>
+                    {oddsSource(x) && x.grade_key === "raw"
+                      ? x.grade_odds ? <GradeOddsBadge o={x.grade_odds} compact /> : <span className="inline-flex flex-wrap items-center gap-x-2"><CheckCentering listingId={x.listing_id} photos={x.image_count} source={x.source} />
+                          {x.image_count >= 2 && <AICheck source={x.source} listingId={x.listing_id} />}</span>
                       : <span className="text-gray-700">—</span>}
                   </td>
                   <td className="py-1 pl-2">

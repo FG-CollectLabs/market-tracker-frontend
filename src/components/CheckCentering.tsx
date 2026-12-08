@@ -3,7 +3,7 @@ import { checkListingGradeOdds, type GradeOdds } from "../lib/api";
 import GradeOddsBadge from "./GradeOddsBadge";
 
 // Not sent yet: send this one listing's photos to the grading predictor.
-export function CheckCentering({ listingId, photos, source = "ebay" }: { listingId: string; photos?: number; source?: "ebay" | "cc" }) {
+export function CheckCentering({ listingId, photos, source = "ebay" }: { listingId: string; photos?: number; source?: "ebay" | "cc" | "tcgplayer" }) {
   const [busy, setBusy] = useState(false);
   const [odds, setOdds] = useState<GradeOdds | null>(null);
   const [err, setErr] = useState<string | null>(null);
