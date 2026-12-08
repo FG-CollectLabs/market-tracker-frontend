@@ -23,7 +23,7 @@ export function AutoMore({ remaining, page, onMore }: { remaining: number; page:
 // CheckAll: "check centering for all" on the copies a board is showing:
 // the never-checked ones with front and back photos go to the grading
 // predictor (up to 300 a click, in the background).
-export function CheckAll({ listingIds, source = "ebay" }: { listingIds: string[]; source?: "ebay" | "cc" }) {
+export function CheckAll({ listingIds, source = "ebay" }: { listingIds: string[]; source?: "ebay" | "cc" | "tcgplayer" }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   if (listingIds.length === 0 && !msg) return null;
@@ -59,7 +59,7 @@ export function CheckAll({ listingIds, source = "ebay" }: { listingIds: string[]
 // Pre-grade, then AI check: the programmatic pre-grade first, then the AI
 // check on the copies that pass, each as its pre-grade lands (server-side;
 // up to 300 copies and 50 AI checks a click).
-export function ChainCheck({ listingIds, source = "ebay", label, compact }: { listingIds: string[]; source?: "ebay" | "cc"; label?: string; compact?: boolean }) {
+export function ChainCheck({ listingIds, source = "ebay", label, compact }: { listingIds: string[]; source?: "ebay" | "cc" | "tcgplayer"; label?: string; compact?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<ChainFilter>("ten_possible");
