@@ -4889,7 +4889,7 @@ export interface PastePopResult {
   game: string; set_code: string; grader: "psa" | "cgc"; week: string; as_of: string; catalog_cards: number;
   matched: PastePopMatch[] | null;
   unmatched: (PastePopRow & { why: string; candidates?: { display_key: string; name: string; number: string }[] })[] | null;
-  skipped_lines: string[] | null; smaller_than_stored: number; saved: boolean; rows_written?: number;
+  skipped_lines: string[] | null; skipped_count?: number; smaller_than_stored: number; saved: boolean; rows_written?: number;
 }
 export function pastePop(body: { game: string; set_code: string; grader?: "psa" | "cgc"; as_of?: string; source_url?: string; text: string; save: boolean }): Promise<PastePopResult> {
   return adminFetch(`/v1/admin/graded/paste-pop`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
