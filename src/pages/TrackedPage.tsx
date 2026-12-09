@@ -1,3 +1,4 @@
+import PCRefresh from "../components/PCRefresh";
 import PopPaste from "../components/PopPaste";
 import AICheck from "../components/AICheck";
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
@@ -287,6 +288,9 @@ function FreshnessStrip({ sources, code, onChange, set }: { sources: Record<stri
                   className="ml-auto px-1.5 rounded border border-gray-700 text-gray-300 hover:text-white hover:border-indigo-500 disabled:opacity-50 print:hidden">
                   {busy === src ? "…" : "↻ Recheck"}
                 </button>
+              )}
+              {session && code && src === "pricecharting" && (
+                <PCRefresh game="pokemon" code={code} pageUrl={set?.external_ids?.pricecharting_console_url as string | undefined} label="⎘ Refresh now" />
               )}
               {session && code && (src === "psa_pop" || src === "cgc_pop") && (
                 <PopPaste game="pokemon" code={code} setName={set?.name} psaUrl={set?.external_ids?.psa_pop_url} cgcUrl={set?.external_ids?.cgc_pop_url}

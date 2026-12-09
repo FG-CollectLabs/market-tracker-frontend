@@ -77,7 +77,7 @@ function ToLow({ p }: { p?: PlaySummary }) {
 
 // Tabs: one per buy target, each with the columns that decide it.
 type Tab = BuyTarget | "" | "none";
-type ColId = "play" | "raw" | "low" | "to_low" | "grade_le" | "be" | "be_psa" | "be_cgc" | "psa10" | "cgc10" | "bid10" | "held10" | "held_raw" | "score_psa" | "score_cgc";
+type ColId = "play" | "raw" | "low" | "to_low" | "grade_le" | "be" | "be_psa" | "be_cgc" | "psa10" | "cgc10" | "bid10" | "held10" | "held_raw" | "held_grade" | "score_psa" | "score_cgc";
 const COLS: Record<ColId, { label: string; title?: string }> = {
   play: { label: "Play" },
   raw: { label: "Raw now", title: "Raw market price, and where it sits vs its release price and expected low" },
@@ -94,12 +94,13 @@ const COLS: Record<ColId, { label: string; title?: string }> = {
   score_psa: { label: "PSA score", title: "Buy raw to grade with PSA: score 0-100 (A 70+, B 50-69, C under 50). Expected return after fees, adjusted for release age, sell speed and collectibility" },
   score_cgc: { label: "CGC score", title: "The same for CGC, Pristine 10s counted" },
   held_raw: { label: "Raw held/yr", title: "A raw copy's projected yearly return held two years, after fees (tier curve + its own trend)" },
+  held_grade: { label: "Gradable held/yr", title: "Grade later: a gradable raw copy bought today, held two years as raw, then graded at PSA once 10s have appreciated (PSA 10 tier curve), or sold raw if that nets more. Yearly on today's cost, after grading fees, shipping and the selling fee. Hover a value for the working" },
 };
 const COL_META = (Object.keys(COLS) as ColId[]).map((id) => ({ id, label: COLS[id].label, title: COLS[id].title }));
 const TAB_COLS: Record<Tab, ColId[]> = {
-  "": ["raw", "low", "to_low", "score_psa", "score_cgc", "be_psa", "be_cgc", "psa10", "cgc10", "held_raw", "play"],
-  raw_grade: ["raw", "low", "to_low", "score_psa", "score_cgc", "be_psa", "be_cgc", "grade_le", "psa10", "cgc10", "held_raw"],
-  raw_invest: ["raw", "low", "to_low", "held_raw", "play"],
+  "": ["raw", "low", "to_low", "score_psa", "score_cgc", "be_psa", "be_cgc", "psa10", "cgc10", "held_raw", "held_grade", "play"],
+  raw_grade: ["raw", "low", "to_low", "score_psa", "score_cgc", "be_psa", "be_cgc", "grade_le", "psa10", "cgc10", "held_raw", "held_grade"],
+  raw_invest: ["raw", "low", "to_low", "held_raw", "held_grade", "play"],
   cgc_10: ["play", "cgc10", "be_cgc", "held10"],
   psa_10: ["play", "psa10", "bid10", "held10"],
   regrade: ["play", "psa10", "cgc10", "held10"],
@@ -127,6 +128,30 @@ const loadTab = (): Tab => {
     return "";
   }
 };
+const usd0 = (c: number) => `$${(c / 100).toLocaleString(undefined, { maximumFractionDigits: c >= 10000 ? 0 : 2 })}`;
+
+// Grade later: the yearly figure, colored, with the working on hover and
+// the difference from holding a raw copy under it.
+function GradeLaterCell({ p }: { p?: PlaySummary }) {
+  const g = p?.grade_later;
+  if (!g || p?.projection_gradable == null) return <>—</>;
+  const v = p.projection_gradable;
+  const vsRaw = p.projection_raw != null ? v - p.projection_raw : undefined;
+  const tip = [
+    `Buy a gradable copy now: ${usd0(g.cost_cents)} (raw + sourcing premium)`,
+    `In ${g.years} years: PSA 10 ${usd0(g.ten_then_cents)} (${yearly(g.ten_growth)}/yr), raw ${usd0(g.raw_then_cents)} (${yearly(g.raw_growth)}/yr)`,
+    `Grade then: nets ${usd0(g.graded_cents)} after fees · sell raw then: ${usd0(g.sold_raw_cents)}`,
+    `So ${g.then === "grade" ? "grade it" : "sell it raw"}: ${usd0(g.value_cents)}, ${yearly(v)}/yr`,
+  ].join("\n");
+  return (
+    <span title={tip} className={v > 0.15 ? "text-green-400" : v < 0 ? "text-red-400" : "text-gray-200"}>
+      {yearly(v)}
+      {g.then === "sell_raw" && <span className="ml-1 text-[10px] text-gray-500">raw</span>}
+      {vsRaw != null && Math.abs(vsRaw) >= 0.01 && <div className="text-[10px] text-gray-500">{vsRaw > 0 ? "+" : ""}{Math.round(vsRaw * 100)} pts vs raw</div>}
+    </span>
+  );
+}
+
 const yearly = (v?: number) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%`);
 
 function cell(c: ColId, it: WatchItem, p: PlaySummary | undefined) {
@@ -164,6 +189,7 @@ function cell(c: ColId, it: WatchItem, p: PlaySummary | undefined) {
     case "bid10": return <td key={c} className="py-1.5 pr-2 text-right">{usd(p?.bid_cents)}</td>;
     case "held10": return <td key={c} className="py-1.5 pr-2 text-right">{yearly(p?.projection)}</td>;
     case "held_raw": return <td key={c} className="py-1.5 pr-2 text-right">{yearly(p?.projection_raw)}</td>;
+    case "held_grade": return <td key={c} className="py-1.5 pr-2 text-right"><GradeLaterCell p={p} /></td>;
   }
 }
 

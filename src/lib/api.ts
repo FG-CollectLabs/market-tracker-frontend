@@ -1249,6 +1249,10 @@ export interface PlaySummary {
   break_even_psa_cents?: number; // highest raw price at which grading with PSA nets $0 (public gem rate)
   break_even_cgc_cents?: number; // the same with CGC, Pristines at their own price
   projection_raw?: number; // a raw copy's yearly return held two years, after fees
+  // A gradable raw copy bought today, held two years, then graded at PSA
+  // (or sold raw if that nets more): yearly after every fee.
+  projection_gradable?: number;
+  grade_later?: GradeLater;
   bid_cents?: number;
   grader?: string;
   release_cents?: number;
@@ -4885,6 +4889,41 @@ export function huntTCGplayer(url: string): Promise<HuntTCGplayerResult> {
 export function setHunting(displayKeys: string[], hunting: boolean): Promise<{ updated: number }> {
   return adminFetch(`/v1/admin/watchlist/hunting`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_keys: displayKeys, hunting }),
+  });
+}
+
+// Grade later: the figures behind projection_gradable (cents at the end of
+// the hold unless named otherwise).
+export interface GradeLater {
+  years: number;
+  yearly: number;
+  then: "grade" | "sell_raw";
+  cost_cents: number; // paid today: raw x (1 + sourcing)
+  ten_then_cents: number;
+  raw_then_cents: number;
+  value_cents: number;
+  graded_cents: number;
+  sold_raw_cents: number;
+  ten_growth: number;
+  raw_growth: number;
+}
+
+// Refresh a set's PriceCharting prices now: read its PriceCharting page
+// (no text) or a pasted copy of its table. save false: a preview.
+export interface PCRefreshRow {
+  display_key: string; name: string; number: string; pc_name: string; url?: string;
+  raw_cents?: number; psa9_cents?: number; psa10_cents?: number;
+  old_raw_cents?: number; old_psa9_cents?: number; old_psa10_cents?: number; old_as_of?: string;
+}
+export interface PCRefreshResult {
+  set_code: string; source: "pricecharting" | "paste"; page_url?: string; products: number;
+  matched: PCRefreshRow[]; unmatched: string[]; variants_skipped: number; cards: number; missing: string[];
+  saved: boolean; written?: number; week: string;
+}
+export function refreshPriceCharting(code: string, opts: { game?: string; text?: string; save: boolean }): Promise<PCRefreshResult> {
+  return adminFetch(`/v1/admin/sets/${encodeURIComponent(code)}/pricecharting-refresh`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ game: opts.game ?? "pokemon", text: opts.text ?? "", save: opts.save }),
   });
 }
 
