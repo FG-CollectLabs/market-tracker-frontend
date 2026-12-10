@@ -29,6 +29,7 @@ import CardClassesPage from "./pages/CardClassesPage";
 import RoadmapPage from "./pages/RoadmapPage";
 import ChannelsPage from "./pages/ChannelsPage";
 import WatchlistPage from "./pages/WatchlistPage";
+import WatchManagerPage from "./pages/WatchManagerPage";
 import AutomationPage from "./pages/AutomationPage";
 import SealedTodoPage from "./pages/SealedTodoPage";
 import SealedTimingPage from "./pages/SealedTimingPage";
@@ -186,6 +187,12 @@ const NAV: NavEntry[] = [
       { section: SEALED, to: "/sealed/pack-ev", label: "Graded pack EV", hint: "What a pack and each product of a set is worth when hits are graded if it pays" },
     ],
   },
+  {
+    label: "Tools",
+    items: [
+      { to: "/tools/watchlist", label: "Watchlist manager", hint: "Rules for the watchlist and hunt list; audits with an AI reviewer; accept or reject each suggestion" },
+    ],
+  },
   ...SHARED,
 ];
 
@@ -321,6 +328,7 @@ export default function App() {
             <Route path="/shops" element={<ShopsPage />} />
             <Route path="/roadmap" element={<RoadmapPage />} />
             <Route path="/watchlist" element={<WatchlistPage />} />
+            <Route path="/tools/watchlist" element={<WatchManagerPage />} />
             <Route path="/channels" element={<ChannelsPage />} />
             <Route path="/channels/comc" element={<ComcPage />} />
             <Route path="/prep" element={<BuyingPrepPage />} />

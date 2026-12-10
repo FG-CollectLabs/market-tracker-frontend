@@ -4946,3 +4946,54 @@ export interface PastePopResult {
 export function pastePop(body: { game: string; set_code: string; grader?: "psa" | "cgc"; as_of?: string; source_url?: string; text: string; save: boolean }): Promise<PastePopResult> {
   return adminFetch(`/v1/admin/graded/paste-pop`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
+
+// ---- Watchlist manager (Tools): rules, audits, suggestions ----
+export interface WatchRule {
+  rarities: string[]; // empty = any
+  min_score: number; // 0-100; 50 = yellow, 70 = green
+  score_by: "best" | "psa" | "cgc";
+  min_raw_cents: number;
+  max_raw_cents: number;
+  targets?: string[]; // watch list: raw_grade, raw_invest, psa_10, cgc_10
+  regrade_max_ratio?: number; // watch list: PSA 9s when PSA 9 <= raw x this; 0 = never
+  enabled: boolean;
+  guidance: string;
+}
+export interface StoredWatchRule { id: number; game: string; list: "watch" | "hunt"; scope: string; rule: WatchRule; default?: boolean; updated_by?: string; updated_at?: string }
+export interface WatchRulesResult { game: string; rules: StoredWatchRule[]; rarities: { name: string; cards: number }[]; targets: Record<string, string> }
+export function fetchWatchRules(): Promise<WatchRulesResult> {
+  return adminFetch("/v1/admin/watch-rules");
+}
+export function saveWatchRule(list: "watch" | "hunt", scope: string, rule: WatchRule): Promise<{ id: number }> {
+  return adminFetch("/v1/admin/watch-rules", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ game: "pokemon", list, scope, rule }) });
+}
+export function deleteWatchRule(id: number): Promise<{ deleted: number }> {
+  return adminFetch(`/v1/admin/watch-rules/${id}`, { method: "DELETE" });
+}
+export interface WatchSnap {
+  rarity: string; raw_cents?: number; psa9_cents?: number; psa10_cents?: number;
+  score_grade_psa?: number; score_grade_cgc?: number; targets?: string[]; watched: boolean; hunting: boolean;
+}
+export interface WatchSuggestion {
+  id: number; audit_id: number; display_key: string; name: string; number: string; set_code: string; set_name: string; image_url?: string;
+  list: "watch" | "hunt"; action: "add" | "remove" | "add_target" | "remove_target" | "hunt" | "unhunt"; target?: string; reason: string;
+  snapshot: WatchSnap; ai_verdict?: "agree" | "disagree" | "unsure"; ai_reason?: string;
+  status: "pending" | "accepted" | "rejected" | "superseded"; note?: string; decided_at?: string;
+  prior?: { status: string; note?: string; decided_at?: string; snapshot: WatchSnap };
+  created_at: string;
+}
+export interface WatchAuditRun {
+  id: number; set_codes: string[]; counts: Record<string, number>; ai_summary?: string; ai_model?: string; ai_done_at?: string;
+  ai_state: "none" | "queued" | "running" | "done" | "failed"; ai_error?: string; created_by?: string; created_at: string;
+}
+export function fetchWatchAudit(status: "pending" | "decided" | "all" = "pending", set = ""): Promise<{ suggestions: WatchSuggestion[]; audits: WatchAuditRun[] }> {
+  const q = new URLSearchParams({ status });
+  if (set) q.set("set", set);
+  return adminFetch(`/v1/admin/watch-audit?${q}`);
+}
+export function runWatchAudit(opts: { set_codes?: string[]; watched_sets?: boolean; ai: boolean }): Promise<{ audit: { id: number; counts: Record<string, number>; ai_job_id?: number }; ai_error?: string }> {
+  return adminFetch("/v1/admin/watch-audit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ game: "pokemon", ...opts }) });
+}
+export function decideWatchSuggestions(ids: number[], decision: "accept" | "reject", note: string): Promise<{ decided: number; status: string; skipped: number }> {
+  return adminFetch("/v1/admin/watch-audit/decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, decision, note }) });
+}
