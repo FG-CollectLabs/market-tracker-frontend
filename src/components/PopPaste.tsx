@@ -11,6 +11,19 @@ import { pastePop, type PastePopResult } from "../lib/api";
 const slug = (s: string) => s.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const today = () => new Date().toISOString().slice(0, 10);
 
+// cellText: a cell's text pieces joined with spaces. PSA's pop report
+// stacks three counts in each grade cell (Grade, +, Q); textContent would run
+// them together ("5300" for 53 / 0 / 0).
+function cellText(c: Element): string {
+  const parts: string[] = [];
+  const walk = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const t = (n.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (t) parts.push(t);
+  }
+  return parts.join(" ");
+}
+
 // tablesToText: every <table> in copied HTML as tab-separated rows (what the
 // backend parses), or "" when there's none.
 function tablesToText(html: string): { text: string; tables: number; rows: number } {
@@ -20,7 +33,7 @@ function tablesToText(html: string): { text: string; tables: number; rows: numbe
   const parts = tables.map((t) =>
     Array.from(t.querySelectorAll("tr")).map((tr) => {
       rows++;
-      return Array.from(tr.querySelectorAll("th,td")).map((c) => (c.textContent ?? "").replace(/\s+/g, " ").trim()).join("\t");
+      return Array.from(tr.querySelectorAll("th,td")).map(cellText).join("\t");
     }).join("\n"));
   return { text: parts.join("\n\n"), tables: tables.length, rows };
 }
