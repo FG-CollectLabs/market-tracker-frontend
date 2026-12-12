@@ -30,6 +30,7 @@ import RoadmapPage from "./pages/RoadmapPage";
 import ChannelsPage from "./pages/ChannelsPage";
 import WatchlistPage from "./pages/WatchlistPage";
 import WatchManagerPage from "./pages/WatchManagerPage";
+import SellAvenuesPage from "./pages/SellAvenuesPage";
 import AutomationPage from "./pages/AutomationPage";
 import SealedTodoPage from "./pages/SealedTodoPage";
 import SealedTimingPage from "./pages/SealedTimingPage";
@@ -69,6 +70,7 @@ const SHARED: NavEntry[] = [
     label: "Settings",
     items: [
       { to: "/settings", label: "Settings", hint: "Grading costs, fees, value source" },
+      { to: "/settings/sell-avenues", label: "Sell avenues", hint: "Every place to sell (consigners, marketplaces, Fanatics) and its fees for raw, graded and sealed" },
       { to: "/automation", label: "Automation", hint: "Scheduled jobs and card priority" },
       { to: "/shops", label: "Shops", hint: "Online shops the sealed watchlist checks; shipping and tax per shop" },
       { to: "/developer", label: "Developer", hint: "APIs, architecture, roadmap" },
@@ -307,6 +309,7 @@ export default function App() {
             <Route path="/timing/group/:category" element={<GroupPage />} />
             <Route path="/timing/forecast-skill" element={<ForecastSkillPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/settings/sell-avenues" element={<SellAvenuesPage />} />
             <Route path="/rankings" element={<RankingsPage />} />
             <Route path="/promos" element={<CardClassesPage />} />
             <Route path="/developer" element={<RoadmapPage />} />

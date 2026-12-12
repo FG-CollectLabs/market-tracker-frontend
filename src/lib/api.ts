@@ -4997,3 +4997,41 @@ export function runWatchAudit(opts: { set_codes?: string[]; watched_sets?: boole
 export function decideWatchSuggestions(ids: number[], decision: "accept" | "reject", note: string): Promise<{ decided: number; status: string; skipped: number }> {
   return adminFetch("/v1/admin/watch-audit/decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, decision, note }) });
 }
+
+// ---- Sell avenues (Settings): every place to sell and its fees ----
+export type AvenueCategory = "raw" | "graded" | "sealed";
+export interface AvenueTier { up_to_cents?: number; payout_pct: number; flat_cents?: number }
+export interface AvenueTerms {
+  accepts: boolean; tiers: AvenueTier[]; buyer_premium_pct?: number; fee_cap_cents?: number;
+  processing_pct?: number; processing_cents?: number; processing_small_cents?: number; small_order_max_cents?: number;
+  shipping_charged_cents?: number; envelope_cents?: number; envelope_max_cents?: number; tracked_cents?: number;
+  listing_fee_cents?: number; unsold_fee_cents?: number; unsold_outcome?: "" | "returned" | "kept" | "relisted"; surcharge_cents?: number;
+  ship_in_cents?: number; items_per_shipment?: number; payout_method?: "" | "cash" | "credit"; cash_out_pct?: number;
+  realized_pct?: number; min_item_cents?: number; days_to_cash?: number; notes?: string;
+}
+export interface SellAvenue {
+  key: string; name: string; kind: "consigner" | "marketplace" | "auction_house" | "trade" | "buylist"; format: "auction" | "fixed" | "both";
+  status: "active" | "investigate" | "off"; ebay_seller?: string; website?: string; source?: string; checked_on?: string; verified: boolean;
+  investigate?: string; terms: Partial<Record<AvenueCategory, AvenueTerms>>; seeded?: boolean; updated_by?: string; updated_at?: string;
+}
+export interface AvenueBreakdown {
+  sale_cents: number; net_cents: number; net_cash_cents?: number; pct_of_sale: number; cash_pct_of_sale?: number;
+  lines: { label: string; cents: number }[]; if_unsold?: { label: string; cents: number }[]; notes?: string[];
+}
+export interface SellAvenueOut extends SellAvenue { examples: Partial<Record<AvenueCategory, AvenueBreakdown[]>> }
+export function fetchSellAvenues(): Promise<{ avenues: SellAvenueOut[]; categories: AvenueCategory[]; example_prices: number[] }> {
+  return adminFetch("/v1/admin/sell-avenues");
+}
+export function saveSellAvenue(a: SellAvenue): Promise<SellAvenueOut> {
+  return adminFetch(`/v1/admin/sell-avenues/${encodeURIComponent(a.key)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(a) });
+}
+export function deleteSellAvenue(key: string): Promise<{ deleted: number }> {
+  return adminFetch(`/v1/admin/sell-avenues/${encodeURIComponent(key)}`, { method: "DELETE" });
+}
+export function previewSellAvenue(avenue: SellAvenue, category: AvenueCategory, prices: number[]): Promise<{ breakdowns: AvenueBreakdown[] }> {
+  return adminFetch("/v1/admin/sell-avenues/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ avenue, category, prices }) });
+}
+export function compareSellAvenues(category: AvenueCategory, prices: number[]): Promise<{ category: string; prices: number[]; note: string;
+  avenues: { key: string; name: string; kind: string; verified: boolean; payout_method?: string; breakdowns: AvenueBreakdown[] }[] }> {
+  return adminFetch(`/v1/admin/sell-avenues/compare?category=${category}&prices=${prices.join(",")}`);
+}
