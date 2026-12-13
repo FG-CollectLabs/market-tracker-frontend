@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   compareSellAvenues, deleteSellAvenue, fetchSellAvenues, previewSellAvenue, saveSellAvenue,
-  type AvenueBreakdown, type AvenueCategory, type AvenueTerms, type AvenueTier, type SellAvenue, type SellAvenueOut,
+  type AvenueBreakdown, type AvenueCapture, type AvenueCategory, type AvenueTerms, type AvenueTier, type CaptureGrade, type CaptureUse,
+  type MarketBreakdown, type SellAvenue, type SellAvenueOut,
 } from "../lib/api";
 import { Spinner } from "../components/Spinner";
 
@@ -10,6 +11,8 @@ import { Spinner } from "../components/Spinner";
 // and sealed. Each sale price is walked down to what you keep, fee by fee:
 // the commission tier, listing fee (sold or not), shipping in spread over a
 // shipment, processing, your own shipping, and a credit payout's cash-out.
+// Market-value mode starts from what the item is worth: it sells at market ×
+// the avenue's measured capture (its sales ÷ market, by price band), then fees.
 
 const CATS: [AvenueCategory, string][] = [["raw", "Raw singles"], ["graded", "Graded"], ["sealed", "Sealed"]];
 const usd = (c?: number) => (c == null ? "—" : `${c < 0 ? "−" : ""}$${(Math.abs(c) / 100).toFixed(Math.abs(c) >= 100000 ? 0 : 2)}`);
@@ -70,33 +73,101 @@ function NetCell({ b }: { b: AvenueBreakdown }) {
   );
 }
 
+const captureSrc = (u: CaptureUse) =>
+  u.source === "band" ? `${u.n} sales in this price band` : u.source === "channel" ? `${u.n} sales, all prices (band too thin)`
+    : u.source === "assumed" ? "your % (not enough measured sales)" : "no measure and no % set: assumes market";
+
+function MarketCell({ b }: { b: MarketBreakdown }) {
+  const [open, setOpen] = useState(false);
+  const u = b.capture;
+  const measured = u.source === "band" || u.source === "channel";
+  return (
+    <td className="py-1 px-2 text-right relative cursor-help" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <div className={`tabular-nums ${b.net_cents <= 0 ? "text-rose-400" : "text-gray-100"}`}>{usd(b.net_cents)}</div>
+      <div className={`text-[10px] ${pctCls(b.net_pct_of_market)}`}>
+        {pct(b.net_pct_of_market)}{b.cash_pct_of_market != null && <span className="text-gray-500"> · cash {pct(b.cash_pct_of_market)}</span>}
+      </div>
+      <div className={`text-[10px] ${measured ? "text-sky-300/80" : "text-gray-600"}`} title={captureSrc(u)}>
+        sells {pct(u.ratio)}{measured ? "" : "*"}
+      </div>
+      {open && (
+        <div className="absolute z-30 right-0 top-full mt-1 w-80 rounded border border-gray-700 bg-gray-950 p-2 text-left shadow-xl space-y-1">
+          <div className="text-[11px] text-gray-300">
+            Market {usd(b.market_cents)} → sells at {pct(u.ratio)} of market = {usd(b.sale_cents)}
+          </div>
+          <div className="text-[10px] text-gray-500">
+            {captureSrc(u)}{measured && u.lo !== u.hi ? `; middle half ${pct(u.lo)}–${pct(u.hi)} → you get ${usd(b.net_lo_cents)}–${usd(b.net_hi_cents)}` : ""}
+          </div>
+          <BreakdownTip b={b} />
+        </div>
+      )}
+    </td>
+  );
+}
+
+function CaptureTable({ c }: { c?: AvenueCapture | null }) {
+  if (!c || c.cells.length === 0) return <p className="text-gray-500">No measured sales for this avenue and category: its &ldquo;Sells at&rdquo; % is used.</p>;
+  return (
+    <div>
+      <div className="text-gray-300 mb-1">Measured: sells at this share of market <span className="text-gray-500">({c.channel}, last 180 days, median and middle half)</span></div>
+      <table><tbody>
+        <tr>{c.cells.map((x) => <td key={x.band} className="px-2 text-center text-[10px] text-gray-500">{x.label}</td>)}</tr>
+        <tr>{c.cells.map((x) => (
+          <td key={x.band} className={`px-2 text-center tabular-nums ${x.n < 15 ? "text-gray-600" : "text-gray-100"}`} title={`${x.n} sales`}>
+            {pct(x.p50)}<div className="text-[10px] text-gray-500">{pct(x.p25)}–{pct(x.p75)} · {x.n}</div>
+          </td>
+        ))}</tr>
+      </tbody></table>
+    </div>
+  );
+}
+
 const DEFAULT_PRICES = "1, 2, 5, 10, 25, 50, 100, 250, 1000";
 const parsePrices = (s: string) => s.split(/[\s,]+/).map((x) => Math.round(parseFloat(x.replace("$", "")) * 100)).filter((c) => c >= 0 && !Number.isNaN(c)).slice(0, 15);
 
 function CompareTab() {
   const [cat, setCat] = useState<AvenueCategory>("raw");
+  const [mode, setMode] = useState<"market" | "sale">("market");
+  const [grade, setGrade] = useState<CaptureGrade>("");
   const [ps, setPs] = useState(DEFAULT_PRICES);
   const [res, setRes] = useState<Awaited<ReturnType<typeof compareSellAvenues>> | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
     const prices = parsePrices(ps);
     if (prices.length === 0) return;
-    const t = setTimeout(() => { compareSellAvenues(cat, prices).then(setRes).catch((e) => setErr(String(e))); }, 300);
+    const t = setTimeout(() => {
+      compareSellAvenues(cat, prices, mode, cat === "graded" ? grade : "").then((r) => { setRes(r); setErr(""); }).catch((e) => setErr(String(e)));
+    }, 300);
     return () => clearTimeout(t);
-  }, [cat, ps]);
+  }, [cat, ps, mode, grade]);
+  const btn = (on: boolean) => `px-2 py-1 rounded ${on ? "bg-gray-800 text-white" : "text-gray-400 hover:text-gray-200"}`;
   return (
     <div className="space-y-2 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        {CATS.map(([c, l]) => (
-          <button key={c} onClick={() => setCat(c)} className={`px-2 py-1 rounded ${cat === c ? "bg-gray-800 text-white" : "text-gray-400 hover:text-gray-200"}`}>{l}</button>
-        ))}
-        <span className="text-gray-500 ml-2">Sale prices $</span>
+        {CATS.map(([c, l]) => <button key={c} onClick={() => setCat(c)} className={btn(cat === c)}>{l}</button>)}
+        <span className="mx-2 text-gray-700">|</span>
+        <button onClick={() => setMode("market")} className={btn(mode === "market")} title="Each price is what the item is worth; it sells at the avenue's measured share of market">Market value</button>
+        <button onClick={() => setMode("sale")} className={btn(mode === "sale")} title="Each price is what it sells for at the avenue">Sale price</button>
+        {cat === "graded" && mode === "market" && (
+          <select value={grade} onChange={(e) => setGrade(e.target.value as CaptureGrade)} className="rounded border border-gray-700 bg-gray-900 px-1 py-1 text-gray-200">
+            <option value="">All grades</option><option value="psa-10">PSA 10</option><option value="psa-9">PSA 9</option>
+            <option value="cgc-10">CGC 10</option><option value="cgc-10-pristine">CGC Pristine 10</option><option value="other">Other grades</option>
+          </select>
+        )}
+        <span className="text-gray-500 ml-2">{mode === "market" ? "Market values" : "Sale prices"} $</span>
         <input value={ps} onChange={(e) => setPs(e.target.value)} className="w-72 rounded border border-gray-700 bg-gray-900 px-2 py-1 text-gray-200" />
       </div>
-      <p className="text-gray-500">
-        What you keep when an item sells for each price (hover for every fee). These are sale prices: how far under market each avenue tends to sell
-        comes from the channel analysis next. Consigners&apos; shipping-in is spread over the items per shipment set on each avenue.
-      </p>
+      {mode === "market" ? (
+        <p className="text-gray-500">
+          What you keep from an item <em>worth</em> each price. It sells at the share of market that avenue&apos;s sales get (blue
+          &ldquo;sells&rdquo;, measured by price band over 180 days; * = no measure, your % from the avenue&apos;s terms), then the fees. Percent = what
+          you keep ÷ market. Fanatics auctions sell at the hammer, and the 20% buyer&apos;s premium is added in the fees (FanCash pays the total). Hover for the range and every fee.
+        </p>
+      ) : (
+        <p className="text-gray-500">
+          What you keep when an item sells for each price (hover for every fee). Consigners&apos; shipping-in is spread over the items per shipment set on each avenue.
+        </p>
+      )}
       {err && <p className="text-red-400">{err}</p>}
       {!res ? <Spinner /> : (
         <div className="overflow-x-auto">
@@ -112,7 +183,9 @@ function CompareTab() {
                     <div className="text-gray-200">{a.name}</div>
                     <div className="text-[10px] text-gray-500">{KIND[a.kind]}{a.payout_method === "credit" ? " · credit" : ""}{a.verified ? " · verified" : " · not verified"}</div>
                   </td>
-                  {a.breakdowns.map((b) => <NetCell key={b.sale_cents} b={b} />)}
+                  {res.mode === "market"
+                    ? a.market_breakdowns?.map((b) => <MarketCell key={b.market_cents} b={b} />)
+                    : a.breakdowns?.map((b) => <NetCell key={b.sale_cents} b={b} />)}
                 </tr>
               ))}
             </tbody>
@@ -193,7 +266,10 @@ function TermsEditor({ t, onChange }: { t: AvenueTerms; onChange: (t: AvenueTerm
           </select>
           {t.payout_method === "credit" && <>cash-out <Pct v={t.cash_out_pct} onChange={(v) => set("cash_out_pct", v)} /></>}
         </Field>
-        <Field label="Sells at (÷ market)" hint="Used only when there are no sold results to measure"><Pct v={t.realized_pct} onChange={(v) => set("realized_pct", v)} /></Field>
+        <Field label="Sells at (÷ market)" hint="The hammer / sale price ÷ market. Used when there are too few measured sales, or always if ticked">
+          <Pct v={t.realized_pct} onChange={(v) => set("realized_pct", v)} />
+          <label className="flex items-center gap-1"><input type="checkbox" checked={!!t.use_realized} onChange={(e) => set("use_realized", e.target.checked)} /> use instead of measured</label>
+        </Field>
         <Field label="Worth sending from"><Money v={t.min_item_cents} onChange={(v) => set("min_item_cents", v)} /></Field>
         <Field label="Days to cash">
           <input type="number" min={0} value={t.days_to_cash ?? ""} onChange={(e) => set("days_to_cash", Math.max(0, +e.target.value || 0))}
@@ -211,14 +287,18 @@ function AvenueEditor({ a, onSaved, onClose }: { a: SellAvenue; onSaved: () => v
   const [d, setD] = useState<SellAvenue>(a);
   const [cat, setCat] = useState<AvenueCategory>(() => (CATS.find(([c]) => a.terms[c]?.accepts)?.[0] ?? "raw"));
   const [prev, setPrev] = useState<AvenueBreakdown[]>([]);
+  const [prevM, setPrevM] = useState<MarketBreakdown[]>([]);
+  const [cap, setCap] = useState<AvenueCapture | null | undefined>((a as SellAvenueOut).capture?.[cat]);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof SellAvenue>(k: K, v: SellAvenue[K]) => setD((x) => ({ ...x, [k]: v }));
   const terms = d.terms[cat];
   useEffect(() => {
-    if (!terms?.accepts || terms.tiers.length === 0) { setPrev([]); return; }
+    if (!terms?.accepts || terms.tiers.length === 0) { setPrev([]); setPrevM([]); setCap(null); return; }
     const t = setTimeout(() => {
-      previewSellAvenue(d, cat, parsePrices(DEFAULT_PRICES)).then((r) => { setPrev(r.breakdowns); setMsg(""); }).catch((e) => setMsg(String(e)));
+      previewSellAvenue(d, cat, parsePrices(DEFAULT_PRICES)).then((r) => {
+        setPrev(r.breakdowns); setPrevM(r.market_breakdowns ?? []); setCap(r.capture); setMsg("");
+      }).catch((e) => setMsg(String(e)));
     }, 400);
     return () => clearTimeout(t);
   }, [d, cat, terms]);
@@ -251,6 +331,9 @@ function AvenueEditor({ a, onSaved, onClose }: { a: SellAvenue; onSaved: () => v
           </select>
         </Field>
         <Field label="eBay seller" hint="Its eBay username: sold results are measured from it"><input value={d.ebay_seller ?? ""} onChange={(e) => set("ebay_seller", e.target.value.trim())} className={`${input} w-40`} /></Field>
+        <Field label="Measured as" hint="Channel its sales are measured from: fanatics_auction, fanatics_bin, consigner:<ebay user>, ebay_all. Blank = from the eBay seller">
+          <input value={d.capture_channel ?? ""} placeholder={(a as SellAvenueOut).capture_channel_used || "—"} onChange={(e) => set("capture_channel", e.target.value.trim())} className={`${input} w-40`} />
+        </Field>
         <Field label="Website"><input value={d.website ?? ""} onChange={(e) => set("website", e.target.value)} className={`${input} w-56`} /></Field>
         <Field label="Terms source"><input value={d.source ?? ""} onChange={(e) => set("source", e.target.value)} className={`${input} w-56`} /></Field>
         <Field label="Checked on"><input type="date" value={d.checked_on ?? ""} onChange={(e) => set("checked_on", e.target.value)} className={input} /></Field>
@@ -273,11 +356,13 @@ function AvenueEditor({ a, onSaved, onClose }: { a: SellAvenue; onSaved: () => v
       {terms?.accepts && (
         <>
           <TermsEditor t={terms} onChange={(t) => set("terms", { ...d.terms, [cat]: t })} />
+          <CaptureTable c={cap} />
           <div>
             <div className="text-gray-300 mb-1">Worked examples (hover for each fee)</div>
             <table><tbody><tr>
-              {prev.map((b) => <td key={b.sale_cents} className="text-center text-[10px] text-gray-500 px-2">{usd(b.sale_cents)}</td>)}
-            </tr><tr>{prev.map((b) => <NetCell key={b.sale_cents} b={b} />)}</tr></tbody></table>
+              <td />{prev.map((b) => <td key={b.sale_cents} className="text-center text-[10px] text-gray-500 px-2">{usd(b.sale_cents)}</td>)}
+            </tr><tr><td className="pr-2 text-[10px] text-gray-500">worth (market)</td>{prevM.map((b) => <MarketCell key={b.market_cents} b={b} />)}</tr>
+            <tr><td className="pr-2 text-[10px] text-gray-500">sells for</td>{prev.map((b) => <NetCell key={b.sale_cents} b={b} />)}</tr></tbody></table>
           </div>
         </>
       )}

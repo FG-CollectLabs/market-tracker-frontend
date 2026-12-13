@@ -5007,19 +5007,30 @@ export interface AvenueTerms {
   shipping_charged_cents?: number; envelope_cents?: number; envelope_max_cents?: number; tracked_cents?: number;
   listing_fee_cents?: number; unsold_fee_cents?: number; unsold_outcome?: "" | "returned" | "kept" | "relisted"; surcharge_cents?: number;
   ship_in_cents?: number; items_per_shipment?: number; payout_method?: "" | "cash" | "credit"; cash_out_pct?: number;
-  realized_pct?: number; min_item_cents?: number; days_to_cash?: number; notes?: string;
+  realized_pct?: number; use_realized?: boolean; min_item_cents?: number; days_to_cash?: number; notes?: string;
 }
 export interface SellAvenue {
   key: string; name: string; kind: "consigner" | "marketplace" | "auction_house" | "trade" | "buylist"; format: "auction" | "fixed" | "both";
   status: "active" | "investigate" | "off"; ebay_seller?: string; website?: string; source?: string; checked_on?: string; verified: boolean;
-  investigate?: string; terms: Partial<Record<AvenueCategory, AvenueTerms>>; seeded?: boolean; updated_by?: string; updated_at?: string;
+  investigate?: string; capture_channel?: string; terms: Partial<Record<AvenueCategory, AvenueTerms>>; seeded?: boolean; updated_by?: string; updated_at?: string;
 }
 export interface AvenueBreakdown {
   sale_cents: number; net_cents: number; net_cash_cents?: number; pct_of_sale: number; cash_pct_of_sale?: number;
   lines: { label: string; cents: number }[]; if_unsold?: { label: string; cents: number }[]; notes?: string[];
 }
-export interface SellAvenueOut extends SellAvenue { examples: Partial<Record<AvenueCategory, AvenueBreakdown[]>> }
-export function fetchSellAvenues(): Promise<{ avenues: SellAvenueOut[]; categories: AvenueCategory[]; example_prices: number[] }> {
+// Capture: sale ÷ market, measured per avenue channel and market band.
+export interface CaptureUse { ratio: number; lo: number; hi: number; n: number; band?: string; source: "band" | "channel" | "assumed" | "none"; channel?: string }
+export interface MarketBreakdown extends AvenueBreakdown {
+  market_cents: number; capture: CaptureUse; net_lo_cents: number; net_hi_cents: number; net_pct_of_market: number; cash_pct_of_market?: number;
+}
+export interface CaptureCell { band: string; label: string; n: number; p25: number; p50: number; p75: number }
+export interface AvenueCapture { channel: string; cells: CaptureCell[] }
+export interface SellAvenueOut extends SellAvenue {
+  examples: Partial<Record<AvenueCategory, AvenueBreakdown[]>>; market_examples?: Partial<Record<AvenueCategory, MarketBreakdown[]>>;
+  capture?: Partial<Record<AvenueCategory, AvenueCapture>>; capture_channel_used?: string;
+}
+export type CaptureGrade = "" | "psa-10" | "psa-9" | "cgc-10" | "cgc-10-pristine" | "other";
+export function fetchSellAvenues(): Promise<{ avenues: SellAvenueOut[]; categories: AvenueCategory[]; example_prices: number[]; capture_method?: string; capture_at?: string }> {
   return adminFetch("/v1/admin/sell-avenues");
 }
 export function saveSellAvenue(a: SellAvenue): Promise<SellAvenueOut> {
@@ -5028,10 +5039,13 @@ export function saveSellAvenue(a: SellAvenue): Promise<SellAvenueOut> {
 export function deleteSellAvenue(key: string): Promise<{ deleted: number }> {
   return adminFetch(`/v1/admin/sell-avenues/${encodeURIComponent(key)}`, { method: "DELETE" });
 }
-export function previewSellAvenue(avenue: SellAvenue, category: AvenueCategory, prices: number[]): Promise<{ breakdowns: AvenueBreakdown[] }> {
+export function previewSellAvenue(avenue: SellAvenue, category: AvenueCategory, prices: number[]): Promise<{
+  breakdowns: AvenueBreakdown[]; market_breakdowns?: MarketBreakdown[]; capture?: AvenueCapture | null; capture_channel_used?: string }> {
   return adminFetch("/v1/admin/sell-avenues/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ avenue, category, prices }) });
 }
-export function compareSellAvenues(category: AvenueCategory, prices: number[]): Promise<{ category: string; prices: number[]; note: string;
-  avenues: { key: string; name: string; kind: string; verified: boolean; payout_method?: string; breakdowns: AvenueBreakdown[] }[] }> {
-  return adminFetch(`/v1/admin/sell-avenues/compare?category=${category}&prices=${prices.join(",")}`);
+export function compareSellAvenues(category: AvenueCategory, prices: number[], mode: "market" | "sale" = "market", grade: CaptureGrade = ""): Promise<{
+  category: string; mode: "market" | "sale"; prices: number[]; note: string; capture_at?: string;
+  avenues: { key: string; name: string; kind: string; verified: boolean; payout_method?: string; capture_channel?: string;
+    breakdowns?: AvenueBreakdown[]; market_breakdowns?: MarketBreakdown[] }[] }> {
+  return adminFetch(`/v1/admin/sell-avenues/compare?category=${category}&prices=${prices.join(",")}&mode=${mode}${grade ? `&grade=${grade}` : ""}`);
 }
