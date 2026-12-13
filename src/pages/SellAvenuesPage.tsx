@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  compareSellAvenues, deleteSellAvenue, fetchSellAvenues, previewSellAvenue, saveSellAvenue,
+  compareSellAvenues, deleteSellAvenue, fetchSellAvenues, previewSellAvenue, saveSellAvenue, sellExpectation,
   type AvenueBreakdown, type AvenueCapture, type AvenueCategory, type AvenueTerms, type AvenueTier, type CaptureGrade, type CaptureUse,
-  type MarketBreakdown, type SellAvenue, type SellAvenueOut,
+  type MarketBreakdown, type SellAvenue, type SellAvenueOut, type SellExpectItem,
 } from "../lib/api";
 import { Spinner } from "../components/Spinner";
 
@@ -75,12 +75,13 @@ function NetCell({ b }: { b: AvenueBreakdown }) {
 
 const captureSrc = (u: CaptureUse) =>
   u.source === "band" ? `${u.n} sales in this price band` : u.source === "channel" ? `${u.n} sales, all prices (band too thin)`
+    : u.source === "peers" ? `not measured (not a tracked seller): what tracked consigners get at this price, ${u.n} sales`
     : u.source === "assumed" ? "your % (not enough measured sales)" : "no measure and no % set: assumes market";
 
 function MarketCell({ b }: { b: MarketBreakdown }) {
   const [open, setOpen] = useState(false);
   const u = b.capture;
-  const measured = u.source === "band" || u.source === "channel";
+  const measured = u.source === "band" || u.source === "channel" || u.source === "peers";
   return (
     <td className="py-1 px-2 text-right relative cursor-help" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <div className={`tabular-nums ${b.net_cents <= 0 ? "text-rose-400" : "text-gray-100"}`}>{usd(b.net_cents)}</div>
@@ -191,6 +192,107 @@ function CompareTab() {
             </tbody>
           </table>
         </div>
+      )}
+    </div>
+  );
+}
+
+const BIN_CLS: Record<string, string> = {
+  bulk: "text-gray-400", store: "text-amber-300", consign: "text-sky-300", list: "text-emerald-300", trade: "text-violet-300", unknown: "text-rose-300",
+};
+
+// One line per item: display_key [grade_key] [market $]; "sealed 54.99" for a
+// sealed item by price.
+function parseItems(text: string): SellExpectItem[] {
+  return text.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 1000).map((l, i) => {
+    const parts = l.split(/[\s,]+/);
+    const it: SellExpectItem = { item_id: String(i + 1) };
+    for (const p of parts) {
+      if (/^\$?\d+(\.\d+)?$/.test(p)) it.market_cents = Math.round(parseFloat(p.replace("$", "")) * 100);
+      else if (p === "sealed" || p === "raw") it.category = p;
+      else if (/^(psa|cgc|bgs|tag|pcg|sgc)-/.test(p)) { it.grade_key = p; it.category = "graded"; }
+      else it.display_key = p;
+    }
+    return it;
+  });
+}
+
+function SortTab() {
+  const [text, setText] = useState("");
+  const [minNet, setMinNet] = useState(100);
+  const [bulk, setBulk] = useState(50);
+  const [face, setFace] = useState(false);
+  const [trade, setTrade] = useState(false);
+  const [res, setRes] = useState<Awaited<ReturnType<typeof sellExpectation>> | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState("");
+  const run = async () => {
+    const items = parseItems(text);
+    if (items.length === 0) return;
+    setBusy(true); setErr("");
+    try { setRes(await sellExpectation({ items, min_net_cents: minNet, bulk_below_cents: bulk, credit_at_face: face, allow_trade: trade })); }
+    catch (e) { setErr(String(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="space-y-2 text-xs">
+      <p className="text-gray-500">
+        The sell-expectation API the admin app&apos;s bins will call. One card per line: its display key, then a grade (psa-9, cgc-10, ...) for slabs, and a
+        market price to override ours (needed for sealed: &ldquo;sealed 54.99&rdquo;).
+      </p>
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} placeholder={"sv3pt5-en-199\nsv3pt5-en-199 psa-9\nsealed 54.99"}
+        className="w-full rounded border border-gray-700 bg-gray-900 p-2 font-mono text-gray-200" />
+      <div className="flex flex-wrap items-center gap-3 text-gray-400">
+        <Field label="Bulk under (market)"><Money v={bulk} onChange={setBulk} w="w-14" /></Field>
+        <Field label="Store if best nets under"><Money v={minNet} onChange={setMinNet} w="w-14" /></Field>
+        <label className="flex items-center gap-1"><input type="checkbox" checked={face} onChange={(e) => setFace(e.target.checked)} /> credit at face value</label>
+        <label className="flex items-center gap-1"><input type="checkbox" checked={trade} onChange={(e) => setTrade(e.target.checked)} /> trade-in can win</label>
+        <button disabled={busy} onClick={run} className="px-2 py-1 rounded border border-indigo-800 text-indigo-200 hover:bg-indigo-950/60 disabled:opacity-40">{busy ? "Sorting…" : "Sort"}</button>
+      </div>
+      {err && <p className="text-red-400">{err}</p>}
+      {res && (
+        <>
+          <div className="flex flex-wrap gap-4">
+            {Object.entries(res.bins).map(([b, s]) => (
+              <span key={b} className={BIN_CLS[b]}>{b}: {s.quantity} · {usd(s.expected_net_cents)}</span>
+            ))}
+          </div>
+          <table className="w-full">
+            <thead className="text-gray-500"><tr>
+              <th className="py-1 pr-2 text-left font-medium">Card</th><th className="px-2 text-right font-medium">Market</th>
+              <th className="px-2 text-left font-medium">Bin</th><th className="px-2 text-right font-medium">Expected net</th><th className="px-2 text-left font-medium">Why</th>
+            </tr></thead>
+            <tbody>
+              {res.items.map((x) => (
+                <Fragment key={x.item_id}>
+                  <tr className="border-t border-gray-800 cursor-pointer hover:bg-gray-900/60" onClick={() => setOpen(open === x.item_id ? "" : x.item_id)}>
+                    <td className="py-1 pr-2"><div className="text-gray-200">{x.name ?? x.display_key ?? x.category}</div>
+                      <div className="text-[10px] text-gray-500">{x.display_key} {x.grade_key}</div></td>
+                    <td className="px-2 text-right tabular-nums">{usd(x.market_cents)}<div className="text-[10px] text-gray-500">{x.market_source}</div></td>
+                    <td className={`px-2 ${BIN_CLS[x.bin]}`}>{x.bin}{x.avenue ? <div className="text-[10px] text-gray-500">{x.options.find((o) => o.avenue === x.avenue)?.name}</div> : null}</td>
+                    <td className="px-2 text-right tabular-nums">{usd(x.expected_net_cents)}</td>
+                    <td className="px-2 text-gray-400">{x.error ? <span className="text-rose-300">{x.reason}</span> : x.reason}</td>
+                  </tr>
+                  {open === x.item_id && x.options.length > 0 && (
+                    <tr><td colSpan={5} className="pb-2 pl-4">
+                      <table className="text-[11px]"><tbody>
+                        {x.options.map((o) => (
+                          <tr key={o.avenue}>
+                            <td className="pr-3 text-gray-300">{o.name}</td>
+                            <td className="pr-3 text-gray-500">sells {pct(o.capture.ratio)} ({o.capture.source}{o.capture.n ? `, ${o.capture.n}` : ""}) = {usd(o.sale_cents)}</td>
+                            <td className="pr-3 text-right text-gray-100">{usd(o.net_cents)}{o.net_cash_cents !== o.net_cents && <span className="text-gray-500"> · cash {usd(o.net_cash_cents)}</span>}</td>
+                            <td className="pr-3 text-gray-500">{usd(o.net_lo_cents)}–{usd(o.net_hi_cents)}</td>
+                            <td className="text-gray-500">{o.days_to_cash ? `${o.days_to_cash}d` : ""}{o.terms_verified ? "" : " · terms not verified"}</td>
+                          </tr>
+                        ))}
+                      </tbody></table>
+                    </td></tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </>
       )}
     </div>
   );
@@ -425,7 +527,7 @@ function AvenuesTab() {
 }
 
 export default function SellAvenuesPage() {
-  const [tab, setTab] = useState<"compare" | "avenues">("compare");
+  const [tab, setTab] = useState<"compare" | "sort" | "avenues">("compare");
   return (
     <div className="space-y-4">
       <div>
@@ -436,13 +538,13 @@ export default function SellAvenuesPage() {
         </p>
       </div>
       <div className="flex gap-1 text-sm">
-        {(["compare", "avenues"] as const).map((t) => (
+        {(["compare", "sort", "avenues"] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)} className={`px-3 py-1 rounded ${tab === t ? "bg-gray-800 text-white" : "text-gray-400 hover:text-gray-200"}`}>
-            {{ compare: "Compare", avenues: "Avenues & terms" }[t]}
+            {{ compare: "Compare", sort: "Sort a list", avenues: "Avenues & terms" }[t]}
           </button>
         ))}
       </div>
-      {tab === "compare" ? <CompareTab /> : <AvenuesTab />}
+      {tab === "compare" ? <CompareTab /> : tab === "sort" ? <SortTab /> : <AvenuesTab />}
     </div>
   );
 }

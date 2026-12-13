@@ -5019,7 +5019,7 @@ export interface AvenueBreakdown {
   lines: { label: string; cents: number }[]; if_unsold?: { label: string; cents: number }[]; notes?: string[];
 }
 // Capture: sale ÷ market, measured per avenue channel and market band.
-export interface CaptureUse { ratio: number; lo: number; hi: number; n: number; band?: string; source: "band" | "channel" | "assumed" | "none"; channel?: string }
+export interface CaptureUse { ratio: number; lo: number; hi: number; n: number; band?: string; source: "band" | "channel" | "peers" | "assumed" | "none"; channel?: string }
 export interface MarketBreakdown extends AvenueBreakdown {
   market_cents: number; capture: CaptureUse; net_lo_cents: number; net_hi_cents: number; net_pct_of_market: number; cash_pct_of_market?: number;
 }
@@ -5028,6 +5028,20 @@ export interface AvenueCapture { channel: string; cells: CaptureCell[] }
 export interface SellAvenueOut extends SellAvenue {
   examples: Partial<Record<AvenueCategory, AvenueBreakdown[]>>; market_examples?: Partial<Record<AvenueCategory, MarketBreakdown[]>>;
   capture?: Partial<Record<AvenueCategory, AvenueCapture>>; capture_channel_used?: string;
+}
+export interface SellExpectItem { item_id: string; display_key?: string; category?: AvenueCategory; grade_key?: string; market_cents?: number; quantity?: number }
+export interface SellOption {
+  avenue: string; name: string; kind: string; bin: string; capture: CaptureUse; sale_cents: number; net_cents: number; net_cash_cents: number;
+  net_lo_cents: number; net_hi_cents: number; net_pct_of_market: number; payout_method?: string; days_to_cash?: number; terms_verified: boolean; notes?: string[];
+}
+export interface SellExpectation {
+  item_id: string; display_key?: string; name?: string; category: AvenueCategory; grade_key?: string; quantity: number; market_cents?: number;
+  market_source?: string; bin: "bulk" | "store" | "consign" | "list" | "trade" | "unknown"; avenue?: string; expected_net_cents?: number;
+  reason: string; options: SellOption[]; error?: string;
+}
+export function sellExpectation(body: { items: SellExpectItem[]; bulk_below_cents?: number; min_net_cents?: number; credit_at_face?: boolean; allow_trade?: boolean; top?: number }):
+  Promise<{ items: SellExpectation[]; bins: Record<string, { items: number; quantity: number; expected_net_cents: number }> }> {
+  return adminFetch("/v1/pricing/sell-expectation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 export type CaptureGrade = "" | "psa-10" | "psa-9" | "cgc-10" | "cgc-10-pristine" | "other";
 export function fetchSellAvenues(): Promise<{ avenues: SellAvenueOut[]; categories: AvenueCategory[]; example_prices: number[]; capture_method?: string; capture_at?: string }> {
