@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { OutlineScope } from "./OutlineCheck";
 import { Link, useSearchParams } from "react-router-dom";
 import { fetchHunting, huntTCGplayer, scanHunting, setHunting, type HitReview, type HuntingBoard as Board, type HuntingCopy } from "../lib/api";
 import { Spinner, ErrorMsg } from "./Spinner";
@@ -216,6 +217,7 @@ export default function HuntingBoard() {
         {toCheckTCG.length > 0 && <span className="text-sky-300/80">TCGplayer:</span>}
         {toCheckTCG.length > 0 && <CheckAll listingIds={toCheckTCG} source="tcgplayer" />}
         {toAITCG.length > 0 && <ChainCheck listingIds={toAITCG} source="tcgplayer" label="TCGplayer" compact />}
+        <OutlineScope label="Hunting" listings={shown.filter((x) => x.grade_odds).map((x) => ({ source: x.source, listing_id: x.listing_id }))} />
         <span className="text-gray-500">{shown.length} copies{b.truncated ? " (capped)" : ""}</span>
       </div>
 

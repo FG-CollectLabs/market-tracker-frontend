@@ -5077,8 +5077,40 @@ export interface OutlineItem {
 }
 export type OutlineOrder = "newest" | "ending" | "price";
 export interface OutlineQueue { items: OutlineItem[]; total: number; one: number; grid: number; order: OutlineOrder; mode: "one" | "grid"; offset: number }
-export function fetchOutlineQueue(mode: "one" | "grid", order: OutlineOrder, limit = 50, offset = 0, refresh = false): Promise<OutlineQueue> {
+// A board's own listings: the run covers exactly these (watched or not).
+export interface OutlineScopeKey { source: string; listing_id: string }
+export function fetchOutlineQueue(mode: "one" | "grid", order: OutlineOrder, limit = 50, offset = 0, refresh = false, scope?: OutlineScopeKey[]): Promise<OutlineQueue> {
+  if (scope) {
+    return adminFetch(`/v1/admin/outline-check/queue`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, order, limit, offset, listings: scope }),
+    });
+  }
   return adminFetch(`/v1/admin/outline-check/queue?mode=${mode}&order=${order}&limit=${limit}&offset=${offset}${refresh ? "&refresh=1" : ""}`);
+}
+// The preview's frame for dragging the outline: card mm = px / (h / (card_h + 2·margin)) − margin.
+export interface OutlineGeometry {
+  side: OutlineSideName; measurement_id: number; status: string;
+  inner_mm: { left: number; right: number; top: number; bottom: number } | null;
+  card_w_mm: number; card_h_mm: number; margin_mm: number; preview_h_px: number;
+}
+export function fetchOutlineGeometry(id: number, side: OutlineSideName): Promise<OutlineGeometry> {
+  return adminFetch(`/v1/admin/outline-check/${id}/geometry?side=${side}`);
+}
+export interface OutlineInnerLines { left: number; right: number; top: number; bottom: number }
+export type OutlineAdjustResult = { ok: true; measurement_id: number; warning?: string } | { ok: false; changed: boolean; message: string };
+// The quick fix: the card's corners (TL TR BR BL) and, when moved, the inner
+// border's lines, in the preview's card mm. Saved as a person's accepted outline.
+export async function adjustOutline(id: number, side: OutlineSideName, measurementId: number, cutMM: [number, number][], inner?: OutlineInnerLines): Promise<OutlineAdjustResult> {
+  const res = await fetch(`${BASE}/v1/admin/outline-check/${id}/adjust`, {
+    method: "POST", headers: { ...(await authHeaders()), "Content-Type": "application/json" },
+    body: JSON.stringify({ side, measurement_id: measurementId, cut_mm: cutMM, inner_lines_mm: inner }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (res.ok) return { ok: true, measurement_id: body.measurement_id, warning: body.warning };
+  if (res.status === 401) throw new Error("Sign in with Google to do this");
+  if (res.status === 409 || res.status === 400) return { ok: false, changed: res.status === 409, message: body.message ?? "refused" };
+  throw new Error(`${res.status}: ${body.message ?? "error"}`);
 }
 // The outline picture as an object URL, kept per scan, side and measurement
 // (a new outline is a new measurement, so a fixed side never shows stale).
