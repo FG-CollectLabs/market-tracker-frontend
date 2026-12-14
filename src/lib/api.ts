@@ -5063,3 +5063,51 @@ export function compareSellAvenues(category: AvenueCategory, prices: number[], m
     breakdowns?: AvenueBreakdown[]; market_breakdowns?: MarketBreakdown[] }[] }> {
   return adminFetch(`/v1/admin/sell-avenues/compare?category=${category}&prices=${prices.join(",")}&mode=${mode}${grade ? `&grade=${grade}` : ""}`);
 }
+
+// ---- Outline check: confirm the pre-grader's lines on watchlist listing scans ----
+export type OutlineSideName = "front" | "back";
+export interface OutlineSide {
+  side: OutlineSideName; measurement_id: number; ai: "ok" | "fixed" | "off" | "not_checked";
+  lr?: number; tb?: number; flags?: string[]; editor_url: string;
+}
+export interface OutlineItem {
+  id: number; copy_id: number; display_key: string; name: string; number: string; card_image_url?: string;
+  source: string; listing_id: string; title: string; url?: string; price_cents: number; auction: boolean; ends_at?: string;
+  hunting: boolean; scanned_at: string; odds_status: string; sides: OutlineSide[]; confirmed: OutlineSideName[]; grid_ok: boolean; editor_url: string;
+}
+export type OutlineOrder = "newest" | "ending" | "price";
+export interface OutlineQueue { items: OutlineItem[]; total: number; one: number; grid: number; order: OutlineOrder; mode: "one" | "grid"; offset: number }
+export function fetchOutlineQueue(mode: "one" | "grid", order: OutlineOrder, limit = 50, offset = 0, refresh = false): Promise<OutlineQueue> {
+  return adminFetch(`/v1/admin/outline-check/queue?mode=${mode}&order=${order}&limit=${limit}&offset=${offset}${refresh ? "&refresh=1" : ""}`);
+}
+// The outline picture as an object URL, kept per scan, side and measurement
+// (a new outline is a new measurement, so a fixed side never shows stale).
+const outlineURLs = new Map<string, Promise<string>>();
+export function outlineImageURL(id: number, side: OutlineSideName, measurementId: number): Promise<string> {
+  const key = `${id}|${side}|${measurementId}`;
+  let p = outlineURLs.get(key);
+  if (!p) {
+    p = (async () => {
+      const res = await fetch(`${BASE}/v1/admin/outline-check/${id}/outline.png?side=${side}`, { headers: await authHeaders() });
+      if (!res.ok) throw new Error(`${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+      return URL.createObjectURL(await res.blob());
+    })();
+    p.catch(() => outlineURLs.delete(key));
+    outlineURLs.set(key, p);
+  }
+  return p;
+}
+export interface OutlineRefusal { side: OutlineSideName; code: string; reason: string }
+export type OutlineValidateResult =
+  | { ok: true; validated: { side: OutlineSideName; result: string }[] }
+  | { ok: false; sides: OutlineRefusal[]; forceable: boolean; message: string };
+export async function validateOutline(id: number, sides: OutlineSideName[], force = false): Promise<OutlineValidateResult> {
+  const res = await fetch(`${BASE}/v1/admin/outline-check/${id}/validate`, {
+    method: "POST", headers: { ...(await authHeaders()), "Content-Type": "application/json" }, body: JSON.stringify({ sides, force }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (res.ok) return { ok: true, validated: body.validated ?? [] };
+  if (res.status === 401) throw new Error("Sign in with Google to do this");
+  if (res.status === 409) return { ok: false, sides: body.sides ?? [], forceable: !!body.forceable, message: body.message ?? "refused" };
+  throw new Error(`${res.status}: ${body.message ?? "error"}`);
+}
