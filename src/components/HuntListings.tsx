@@ -1,4 +1,5 @@
 import { AutoMore, CheckAll } from "./BoardTools";
+import { OutlineScope } from "./OutlineCheck";
 import { useOddsRefreshing } from "../lib/useOddsReload";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -141,6 +142,7 @@ export default function HuntListings({ seller, setSeller }: { seller: string; se
             <span className="text-gray-500 tabular-nums">{rows.length} copies</span>
             <ColumnPicker cols={cols} />
             <CheckAll listingIds={rows.filter((l) => !l.grade_odds && (l.image_count == null || l.image_count >= 2)).map((l) => l.listing_id)} />
+            <OutlineScope label="Hunt list" listings={rows.filter((l) => l.grade_odds).map((l) => ({ source: "ebay", listing_id: l.listing_id }))} />
           </div>
 
           {rows.length === 0 ? <p className="text-sm text-gray-500">Nothing matches right now.</p> : (

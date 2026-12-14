@@ -1,4 +1,5 @@
 import { AutoMore, CheckAll, ChainCheck } from "./BoardTools";
+import { OutlineScope } from "./OutlineCheck";
 import { useOddsRefreshing } from "../lib/useOddsReload";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { fetchConsignerBoard, fetchSellerPage, startSellerSweep, type HuntListing, type HuntListingsReport, type ValueSource } from "../lib/api";
@@ -223,6 +224,7 @@ export default function ConsignerBoard({ seller, setSeller }: { seller: string; 
             <CheckAll listingIds={rows.filter((l) => !l.grade_odds && (l.image_count == null || l.image_count >= 2)).map((l) => l.listing_id)} />
             <ChainCheck listingIds={rows.filter((l) => (l.image_count == null || l.image_count >= 2)
               && (!l.grade_odds?.ai || ["not_checked", "failed", "skipped"].includes(l.grade_odds.ai.state))).map((l) => l.listing_id)} />
+            <OutlineScope label="Consigner board" listings={rows.filter((l) => l.grade_odds).map((l) => ({ source: "ebay", listing_id: l.listing_id }))} />
           </div>
 
           {expedite.length > 0 && (

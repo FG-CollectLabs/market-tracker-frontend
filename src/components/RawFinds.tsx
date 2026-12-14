@@ -1,4 +1,5 @@
 import { AutoMore, CheckAll } from "./BoardTools";
+import { OutlineScope } from "./OutlineCheck";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { fetchWatchlist, type HitReview, type TargetHit, type WatchItem } from "../lib/api";
@@ -146,6 +147,7 @@ export default function RawFinds() {
         <ShowFilter show={show} setShow={setShow} counts={counts} />
         <span className="text-gray-500 tabular-nums">{rows.length} copies</span>
             <CheckAll listingIds={rows.filter(({ h }) => !h.grade_odds && (h.image_count == null || h.image_count >= 2)).map(({ h }) => h.listing_id)} />
+            <OutlineScope label="Raw finds" listings={rows.filter(({ h }) => h.grade_odds).map(({ h }) => ({ source: "ebay", listing_id: h.listing_id }))} />
       </div>
 
       {rows.length === 0 ? <p className="text-sm text-gray-500">Nothing matches right now.</p> : (
