@@ -50,7 +50,7 @@ export function useOutlineView() {
     if ((ZOOMS as readonly number[]).includes(n)) { setZoom(n); return true; }
     return false;
   };
-  return { size, setSize, zoom, setZoom, height, step, zoomKey };
+  return { size, setSize, zoom, setZoom, height, step, zoomKey, winH };
 }
 
 function ViewControls({ v, sizes = true, grid = false }: { v: ReturnType<typeof useOutlineView>; sizes?: boolean; grid?: boolean }) {
@@ -599,8 +599,9 @@ export function OutlineGrid({ order, onStop, scope, label }: RunProps) {
   };
 
   const left = Math.max(0, total - aside.size);
-  // zoom makes every tile bigger, the whole card in view (no panning)
-  const tileH = TILE_H * v.zoom;
+  // zoom makes every tile bigger, the whole card in view (no panning) and
+  // never taller than the window
+  const tileH = Math.min(TILE_H * v.zoom, Math.max(TILE_H, v.winH - 170));
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -635,7 +636,7 @@ export function OutlineGrid({ order, onStop, scope, label }: RunProps) {
                   <div className="flex flex-wrap gap-2">
                     {it.sides.map((s) => (
                       <div key={s.side} className="space-y-1" onClick={(e) => editing && e.stopPropagation()}>
-                        <SidePicture it={it} s={s} a={a} height={editing ? Math.max(tileH, EDIT_MIN_H) : tileH} zoom={1} />
+                        <SidePicture it={it} s={s} a={a} height={editing ? Math.max(tileH, Math.min(EDIT_MIN_H, v.winH - 170)) : tileH} zoom={1} />
                         {editing && a.ed?.side === s.side ? <AdjustBar a={a} /> : !st.done && (
                           <button disabled={busy || (!!a.ed && !editing)} onClick={(e) => { e.stopPropagation(); void a.open(it.id, s.side); }}
                             className="text-[11px] px-1.5 py-0.5 rounded border border-yellow-800 text-yellow-200 hover:bg-yellow-950/50 disabled:opacity-40">adjust {s.side}</button>
