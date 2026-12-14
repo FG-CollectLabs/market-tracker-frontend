@@ -1,4 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { OutlineGrid, OutlineLaunch, OutlineRun } from "../components/OutlineCheck";
+import type { OutlineOrder } from "../lib/api";
 import { Link, useSearchParams } from "react-router-dom";
 import { BUY_TARGETS, clearHitReview, fetchWatchlist, putTargets, reviewHit, setHunting, unwatchCard, type BuyTarget, type HitReason, type PlaySummary, type TargetHit, type WatchItem, type WatchIntent, type WatchTarget } from "../lib/api";
 import { useSession } from "../lib/auth";
@@ -785,7 +787,7 @@ function WatchCards() {
 export default function WatchlistPage() {
   const [params, setParams] = useSearchParams();
   const v = params.get("view");
-  const view = v === "consigners" || v === "bought" || v === "board" || v === "bids" || v === "finds" || v === "cc" || v === "hunting" ? v : "cards";
+  const view = v === "consigners" || v === "bought" || v === "board" || v === "bids" || v === "finds" || v === "cc" || v === "hunting" || v === "outlines" ? v : "cards";
   const set = (k: string, v: string) => {
     const n = new URLSearchParams(params);
     if (v) n.set(k, v); else n.delete(k);
@@ -799,7 +801,24 @@ export default function WatchlistPage() {
             className={`px-3 py-1 ${view === k ? "bg-indigo-700 text-white" : "bg-gray-900 text-gray-400 hover:text-gray-200"}`}>{l}</button>
         ))}
       </div>
-      {view === "hunting" ? (
+      {view !== "outlines" && (
+        <OutlineLaunch onStart={(mode, order) => {
+          const n = new URLSearchParams(params);
+          n.set("view", "outlines"); n.set("mode", mode); n.set("order", order); n.set("back", view === "cards" ? "" : view);
+          setParams(n);
+        }} />
+      )}
+      {view === "outlines" ? (() => {
+        const order = (["newest", "ending", "price"].includes(params.get("order") ?? "") ? params.get("order") : "newest") as OutlineOrder;
+        const stop = () => {
+          const n = new URLSearchParams(params);
+          const back = n.get("back") ?? "";
+          ["mode", "order", "back"].forEach((k) => n.delete(k));
+          if (back) n.set("view", back); else n.delete("view");
+          setParams(n);
+        };
+        return params.get("mode") === "grid" ? <OutlineGrid order={order} onStop={stop} /> : <OutlineRun order={order} onStop={stop} />;
+      })() : view === "hunting" ? (
         <>
           <h1 className="text-xl font-semibold text-white">Hunting</h1>
           <HuntingBoard />
