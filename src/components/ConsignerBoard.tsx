@@ -1,5 +1,5 @@
 import { AutoMore, CheckAll, ChainCheck } from "./BoardTools";
-import { OutlineScope } from "./OutlineCheck";
+import { OutlineFilter, OutlineScope, outlineMatches, type OutlineFilterValue } from "./OutlineCheck";
 import { useOddsRefreshing } from "../lib/useOddsReload";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { fetchConsignerBoard, fetchSellerPage, startSellerSweep, type HuntListing, type HuntListingsReport, type ValueSource } from "../lib/api";
@@ -59,6 +59,7 @@ export default function ConsignerBoard({ seller, setSeller }: { seller: string; 
   const [nearLow, setNearLow] = useState(0.1);
   const [gradable, setGradable] = useState<Gradable>("");
   const [sort, setSort] = useState<Sort>("ending");
+  const [outlineF, setOutlineF] = useState<OutlineFilterValue>("");
   const [shown, setShown] = useState(PAGE);
   const [show, setShow] = useState<Show>("open");
   const [rv, setRv] = useState<Record<string, HitReview | undefined>>({});
@@ -107,12 +108,12 @@ export default function ConsignerBoard({ seller, setSeller }: { seller: string; 
   }, [rep, seller, kind, ending, watch, win, nearLow, gradable]);
   const counts = useMemo(() => countShows(base, reviewOf), [base, rv]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => {
-    const out = base.filter((l) => show === "all" || showOf(reviewOf(l)) === show);
+    const out = base.filter((l) => (show === "all" || showOf(reviewOf(l)) === show) && outlineMatches(l.grade_odds, outlineF));
     const val = (l: HuntListing) => sort === "best_ev" ? best(l) : sort === "adj_p10" ? (l.adj_ev?.needs_manual_centering ? undefined : l.adj_ev?.p10)
       : sort === "vs_low" ? (l.timing?.copy_vs_low == null ? undefined : -l.timing.copy_vs_low) : l.score;
     return sort === "ending" ? out : [...out].sort((a, b) => (val(b) ?? -Infinity) - (val(a) ?? -Infinity));
-  }, [base, show, rv, sort]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => setShown(PAGE), [seller, kind, ending, watch, win, nearLow, gradable, sort, show]);
+  }, [base, show, rv, sort, outlineF]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setShown(PAGE), [seller, kind, ending, watch, win, nearLow, gradable, sort, show, outlineF]);
 
   const sel = "rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-gray-200";
   const cur = rep?.sellers.find((s) => s.username === seller);
@@ -224,6 +225,7 @@ export default function ConsignerBoard({ seller, setSeller }: { seller: string; 
             <CheckAll listingIds={rows.filter((l) => !l.grade_odds && (l.image_count == null || l.image_count >= 2)).map((l) => l.listing_id)} />
             <ChainCheck listingIds={rows.filter((l) => (l.image_count == null || l.image_count >= 2)
               && (!l.grade_odds?.ai || ["not_checked", "failed", "skipped"].includes(l.grade_odds.ai.state))).map((l) => l.listing_id)} />
+            <OutlineFilter value={outlineF} onChange={setOutlineF} />
             <OutlineScope label="Consigner board" listings={rows.filter((l) => l.grade_odds).map((l) => ({ source: "ebay", listing_id: l.listing_id }))} />
           </div>
 

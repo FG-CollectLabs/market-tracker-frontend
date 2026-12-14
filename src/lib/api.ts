@@ -1723,6 +1723,8 @@ export interface GradeOdds {
   rank_population?: CopyRank; // among every graded copy (any grade) of its rarity in its era
   ai?: AIStatus; // the pre-grader's full AI check
   centering_check?: CenteringCheck;
+  // outlines a person confirmed: every measured side, one of two, none yet
+  outline?: "confirmed" | "partial" | "open";
 }
 
 // ---- Full AI check (pre-grader) -------------------------------------------------
@@ -5087,6 +5089,10 @@ export function fetchOutlineQueue(mode: "one" | "grid", order: OutlineOrder, lim
     });
   }
   return adminFetch(`/v1/admin/outline-check/queue?mode=${mode}&order=${order}&limit=${limit}&offset=${offset}${refresh ? "&refresh=1" : ""}`);
+}
+// An outline run ended: the boards rebuild once, with the confirmed outlines.
+export async function outlineRunDone(): Promise<void> {
+  await fetch(`${BASE}/v1/admin/outline-check/done`, { method: "POST", headers: await authHeaders() });
 }
 // The preview's frame for dragging the outline: card mm = px / (h / (card_h + 2·margin)) − margin.
 export interface OutlineGeometry {

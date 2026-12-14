@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { announceOddsRefreshed } from "../lib/useOddsReload";
 import {
-  adjustOutline, fetchOutlineGeometry, fetchOutlineQueue, outlineImageURL, validateOutline,
+  adjustOutline, fetchOutlineGeometry, fetchOutlineQueue, outlineImageURL, outlineRunDone, validateOutline,
+  type GradeOdds,
   type OutlineGeometry, type OutlineInnerLines, type OutlineItem, type OutlineOrder, type OutlineRefusal,
   type OutlineScopeKey, type OutlineSide, type OutlineSideName,
 } from "../lib/api";
@@ -330,9 +332,12 @@ const typing = (e: KeyboardEvent) => {
 
 // ---- one at a time ----
 
-type RunProps = { order: OutlineOrder; onStop: () => void; scope?: OutlineScopeKey[]; label?: string };
+type RunProps = {
+  order: OutlineOrder; onStop: () => void; scope?: OutlineScopeKey[]; label?: string;
+  onConfirmed?: (listingId: string) => void; // a side confirmed or adjusted
+};
 
-export function OutlineRun({ order, onStop, scope, label }: RunProps) {
+export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProps) {
   const v = useOutlineView();
   const [items, setItems] = useState<OutlineItem[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -373,6 +378,7 @@ export function OutlineRun({ order, onStop, scope, label }: RunProps) {
   // sides confirmed (or adjusted): stay on the other side, or move on
   const sidesDone = useCallback((sides: OutlineSideName[]) => {
     if (!cur) return;
+    onConfirmed?.(cur.listing_id);
     const left = cur.sides.filter((s) => !sides.includes(s.side));
     if (left.length > 0) {
       setRefused(null);
@@ -382,7 +388,7 @@ export function OutlineRun({ order, onStop, scope, label }: RunProps) {
       setTotal((t) => Math.max(0, t - 1));
       advance();
     }
-  }, [cur, advance]);
+  }, [cur, advance, onConfirmed]);
 
   const a = useAdjust(useCallback((_id: number, side: OutlineSideName) => sidesDone([side]), [sidesDone]));
 
@@ -506,7 +512,7 @@ const TILE_H = 220;
 const EDIT_MIN_H = 600; // a small tile being adjusted grows to this, across the row
 type TileState = { ticked: boolean; refused?: OutlineRefusal[]; done?: boolean };
 
-export function OutlineGrid({ order, onStop, scope, label }: RunProps) {
+export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunProps) {
   const v = useOutlineView();
   const [items, setItems] = useState<OutlineItem[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -536,11 +542,12 @@ export function OutlineGrid({ order, onStop, scope, label }: RunProps) {
   const a = useAdjust(useCallback((id: number, side: OutlineSideName) => {
     setItems((xs) => xs && xs.map((x) => x.id === id ? { ...x, sides: x.sides.filter((s) => s.side !== side), confirmed: [...x.confirmed, side] } : x));
     const it = items?.find((x) => x.id === id);
+    if (it) onConfirmed?.(it.listing_id);
     if (it && it.sides.every((s) => s.side === side)) {
       setState((s) => ({ ...s, [id]: { ticked: true, done: true } }));
       setConfirmed((c) => c + 1);
     }
-  }, [items]));
+  }, [items, onConfirmed]));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -573,6 +580,7 @@ export function OutlineGrid({ order, onStop, scope, label }: RunProps) {
           const r = await validateOutline(cur.id, cur.sides.map((s) => s.side), !cur.grid_ok);
           if (r.ok) {
             ok++;
+            onConfirmed?.(cur.listing_id);
             setState((s) => ({ ...s, [cur.id]: { ticked: true, done: true } }));
           } else {
             untick.add(cur.id);
@@ -706,7 +714,7 @@ export function OutlineLaunch({ onStart }: { onStart: (mode: "one" | "grid", ord
 
 // ---- a board's own buttons: the run covers exactly what the board shows ----
 
-export function OutlineScope({ listings, label }: { listings: OutlineScopeKey[]; label: string }) {
+export function OutlineScope({ listings, label, onDone }: { listings: OutlineScopeKey[]; label: string; onDone?: () => void }) {
   const keyStr = listings.map((k) => `${k.source}:${k.listing_id}`).join(",");
   // stable for the run: re-filtering the board behind it doesn't restart it
   const scope = useMemo(() => listings.slice(0, 5000), [keyStr]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -723,8 +731,19 @@ export function OutlineScope({ listings, label }: { listings: OutlineScopeKey[];
     return () => { live = false; clearTimeout(t); };
   }, [scope, tick]);
   const pick = (o: OutlineOrder) => { setOrder(o); localStorage.setItem("outlineCheck.boardOrder", JSON.stringify(o)); };
+  const confirmedIds = useRef(new Set<string>());
+  const onConfirmed = useCallback((id: string) => { confirmedIds.current.add(id); }, []);
   if (counts && counts.one === 0 && !run) return null;
-  const stop = () => { setRun(null); setTick((n) => n + 1); };
+  // what the run confirmed: on Stop the boards rebuild once and this one
+  // reloads by itself, those rows showing as updating meanwhile
+  const stop = () => {
+    setRun(null);
+    setTick((n) => n + 1);
+    const ids = [...confirmedIds.current];
+    confirmedIds.current = new Set();
+    if (ids.length === 0) return;
+    void outlineRunDone().catch(() => {}).finally(() => { announceOddsRefreshed(ids); onDone?.(); });
+  };
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5 text-xs">
       <button onClick={() => setRun({ mode: "one", scope })} className="px-2 py-1 rounded border border-fuchsia-800 text-fuchsia-200 hover:bg-fuchsia-950/50"
@@ -739,10 +758,29 @@ export function OutlineScope({ listings, label }: { listings: OutlineScopeKey[];
       {run && (
         <div className="fixed inset-0 z-40 overflow-auto bg-gray-950 p-4 text-sm">
           {run.mode === "grid"
-            ? <OutlineGrid order={order} onStop={stop} scope={run.scope} label={label} />
-            : <OutlineRun order={order} onStop={stop} scope={run.scope} label={label} />}
+            ? <OutlineGrid order={order} onStop={stop} scope={run.scope} label={label} onConfirmed={onConfirmed} />
+            : <OutlineRun order={order} onStop={stop} scope={run.scope} label={label} onConfirmed={onConfirmed} />}
         </div>
       )}
     </span>
+  );
+}
+
+// ---- a board's Outline filter ----
+
+export type OutlineFilterValue = "" | "confirmed" | "unconfirmed";
+export function outlineMatches(o: GradeOdds | undefined, f: OutlineFilterValue): boolean {
+  if (!f) return true;
+  if (f === "confirmed") return o?.outline === "confirmed";
+  return o?.outline === "open" || o?.outline === "partial";
+}
+export function OutlineFilter({ value, onChange }: { value: OutlineFilterValue; onChange: (v: OutlineFilterValue) => void }) {
+  return (
+    <label className="flex items-center gap-1.5" title="Outlines confirmed by a person: Check outlines, Quick confirm, an adjust here or in the pre-grader">Outline
+      <select value={value} onChange={(e) => onChange(e.target.value as OutlineFilterValue)}
+        className="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-gray-200">
+        <option value="">Any</option><option value="confirmed">Confirmed ✓</option><option value="unconfirmed">Not confirmed yet</option>
+      </select>
+    </label>
   );
 }

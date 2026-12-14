@@ -209,6 +209,8 @@ export function CenteringCell({ o, dk }: { o?: GradeOdds; dk?: string }) {
       {pr === "green" && <span className="text-[10px] text-emerald-300" title="Inside CGC Pristine's bands: Pristine odds about as good as a centered copy">Pristine ✓</span>}
       {pr === "amber" && <span className="text-[10px] text-amber-300/80" title="Pristine possible but noticed: Pristine odds down">Pristine ~</span>}
       {o.psa_centering_cap && <span className="text-[10px] text-amber-300/80">caps at {o.psa_centering_cap}</span>}
+      {o.outline === "confirmed" && <span className="text-[10px] text-cyan-300" title="The outlines were confirmed by a person: this centering is checked">outline ✓</span>}
+      {o.outline === "partial" && <span className="text-[10px] text-cyan-300/60" title="One side's outline confirmed, the other not yet">outline ½</span>}
       {perCard && <span className="text-[9px] text-gray-500">{LEVEL[psa[0].src!.level]} bands</span>}
     </span>
   );

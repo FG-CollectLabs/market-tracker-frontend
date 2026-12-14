@@ -1,6 +1,6 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OutlineGrid, OutlineLaunch, OutlineRun } from "../components/OutlineCheck";
-import type { OutlineOrder } from "../lib/api";
+import { outlineRunDone, type OutlineOrder } from "../lib/api";
 import { Link, useSearchParams } from "react-router-dom";
 import { BUY_TARGETS, clearHitReview, fetchWatchlist, putTargets, reviewHit, setHunting, unwatchCard, type BuyTarget, type HitReason, type PlaySummary, type TargetHit, type WatchItem, type WatchIntent, type WatchTarget } from "../lib/api";
 import { useSession } from "../lib/auth";
@@ -786,6 +786,7 @@ function WatchCards() {
 // listings of watchlist cards costed with combined shipping.
 export default function WatchlistPage() {
   const [params, setParams] = useSearchParams();
+  const outlineConfirms = useRef(0); // a run confirmed something: the boards rebuild once on Stop
   const v = params.get("view");
   const view = v === "consigners" || v === "bought" || v === "board" || v === "bids" || v === "finds" || v === "cc" || v === "hunting" || v === "outlines" ? v : "cards";
   const set = (k: string, v: string) => {
@@ -811,13 +812,15 @@ export default function WatchlistPage() {
       {view === "outlines" ? (() => {
         const order = (["newest", "ending", "price"].includes(params.get("order") ?? "") ? params.get("order") : "newest") as OutlineOrder;
         const stop = () => {
+          if (outlineConfirms.current > 0) { outlineConfirms.current = 0; void outlineRunDone().catch(() => {}); }
           const n = new URLSearchParams(params);
           const back = n.get("back") ?? "";
           ["mode", "order", "back"].forEach((k) => n.delete(k));
           if (back) n.set("view", back); else n.delete("view");
           setParams(n);
         };
-        return params.get("mode") === "grid" ? <OutlineGrid order={order} onStop={stop} /> : <OutlineRun order={order} onStop={stop} />;
+        const counted = () => { outlineConfirms.current++; };
+        return params.get("mode") === "grid" ? <OutlineGrid order={order} onStop={stop} onConfirmed={counted} /> : <OutlineRun order={order} onStop={stop} onConfirmed={counted} />;
       })() : view === "hunting" ? (
         <>
           <h1 className="text-xl font-semibold text-white">Hunting</h1>

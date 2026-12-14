@@ -1,5 +1,5 @@
 import { AutoMore, CheckAll } from "./BoardTools";
-import { OutlineScope } from "./OutlineCheck";
+import { OutlineFilter, OutlineScope, outlineMatches, type OutlineFilterValue } from "./OutlineCheck";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { fetchWatchlist, type HitReview, type TargetHit, type WatchItem } from "../lib/api";
@@ -99,13 +99,14 @@ export default function RawFinds() {
   }, [all, ending, measured, evPos, aiOnly]);
   const counts = useMemo(() => countShows(base, (r) => reviewOf(r.h)), [base, rv]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [outlineF, setOutlineF] = useState<OutlineFilterValue>("");
   const rows = useMemo(() => {
-    const out = base.filter((r) => show === "all" || showOf(reviewOf(r.h)) === show);
+    const out = base.filter((r) => (show === "all" || showOf(reviewOf(r.h)) === show) && outlineMatches(r.h.grade_odds, outlineF));
     const end = (h: TargetHit) => (h.kind === "auction" && h.ends_at ? new Date(h.ends_at).getTime() : Infinity);
     const val = (r: Row) => sort === "lift" ? lift(r.h) : sort === "best_ev" ? bestEv(r.h) : sort === "under" ? (r.h.max_cents - r.h.all_in_cents) / Math.max(1, r.h.max_cents) : null;
     return [...out].sort((a, b) => sort === "ending" ? end(a.h) - end(b.h) : (val(b) ?? -Infinity) - (val(a) ?? -Infinity));
-  }, [base, show, rv, sort]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => setShown(PAGE), [sort, ending, measured, evPos, aiOnly, show]);
+  }, [base, show, rv, sort, outlineF]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setShown(PAGE), [sort, ending, measured, evPos, aiOnly, show, outlineF]);
 
   if (err) return <ErrorMsg msg={err} />;
   if (!items) return <div className="text-sm text-gray-500 flex items-center gap-2"><Spinner /> Loading the watchlist…</div>;
@@ -147,6 +148,7 @@ export default function RawFinds() {
         <ShowFilter show={show} setShow={setShow} counts={counts} />
         <span className="text-gray-500 tabular-nums">{rows.length} copies</span>
             <CheckAll listingIds={rows.filter(({ h }) => !h.grade_odds && (h.image_count == null || h.image_count >= 2)).map(({ h }) => h.listing_id)} />
+            <OutlineFilter value={outlineF} onChange={setOutlineF} />
             <OutlineScope label="Raw finds" listings={rows.filter(({ h }) => h.grade_odds).map(({ h }) => ({ source: "ebay", listing_id: h.listing_id }))} />
       </div>
 

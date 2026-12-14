@@ -1,5 +1,5 @@
 import { AutoMore, CheckAll } from "./BoardTools";
-import { OutlineScope } from "./OutlineCheck";
+import { OutlineFilter, OutlineScope, outlineMatches, type OutlineFilterValue } from "./OutlineCheck";
 import { useOddsRefreshing } from "../lib/useOddsReload";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -57,8 +57,9 @@ export default function HuntListings({ seller, setSeller }: { seller: string; se
     (!seller || l.seller === seller) && (!kind || l.kind === kind) && (!beatOnly || l.beats_benchmark) && (!hideSlow || !l.slow)),
   [rep, seller, kind, beatOnly, hideSlow]);
   const counts = useMemo(() => countShows(base, reviewOf), [base, rv]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [outlineF, setOutlineF] = useState<OutlineFilterValue>("");
   const rows = useMemo(() => {
-    const out = base.filter((l) => show === "all" || showOf(reviewOf(l)) === show);
+    const out = base.filter((l) => (show === "all" || showOf(reviewOf(l)) === show) && outlineMatches(l.grade_odds, outlineF));
     const best = (l: HuntListing) => {
       const a = l.adj_ev?.ev_cents, c = l.adj_ev?.cgc?.ev_cents;
       return a == null ? c : c == null ? a : Math.max(a, c);
@@ -66,8 +67,8 @@ export default function HuntListings({ seller, setSeller }: { seller: string; se
     const val = (l: HuntListing) => sort === "adj_ev" ? l.adj_ev?.ev_cents : sort === "cgc_ev" ? l.adj_ev?.cgc?.ev_cents
       : sort === "best_ev" ? best(l) : sort === "grade_later" ? l.grade_later?.yearly : l.score;
     return sort === "score" ? out : [...out].sort((a, b) => (val(b) ?? -Infinity) - (val(a) ?? -Infinity));
-  }, [base, show, rv, sort]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => setShown(PAGE), [seller, kind, beatOnly, hideSlow, show]);
+  }, [base, show, rv, sort, outlineF]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setShown(PAGE), [seller, kind, beatOnly, hideSlow, show, outlineF]);
 
   const sel = "rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-gray-200";
   const cur = rep?.sellers.find((s) => s.username === seller);
@@ -142,6 +143,7 @@ export default function HuntListings({ seller, setSeller }: { seller: string; se
             <span className="text-gray-500 tabular-nums">{rows.length} copies</span>
             <ColumnPicker cols={cols} />
             <CheckAll listingIds={rows.filter((l) => !l.grade_odds && (l.image_count == null || l.image_count >= 2)).map((l) => l.listing_id)} />
+            <OutlineFilter value={outlineF} onChange={setOutlineF} />
             <OutlineScope label="Hunt list" listings={rows.filter((l) => l.grade_odds).map((l) => ({ source: "ebay", listing_id: l.listing_id }))} />
           </div>
 

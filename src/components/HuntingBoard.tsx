@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { OutlineScope } from "./OutlineCheck";
+import { OutlineFilter, OutlineScope, outlineMatches, type OutlineFilterValue } from "./OutlineCheck";
 import { Link, useSearchParams } from "react-router-dom";
 import { fetchHunting, huntTCGplayer, scanHunting, setHunting, type HitReview, type HuntingBoard as Board, type HuntingCopy } from "../lib/api";
 import { Spinner, ErrorMsg } from "./Spinner";
@@ -60,6 +60,7 @@ export default function HuntingBoard() {
   const [busy, setBusy] = useState("");
   const now = Date.now();
 
+  const [outlineF, setOutlineF] = useState<OutlineFilterValue>("");
   const load = () => { setErr(""); fetchHunting(graded).then((x) => { setB(x); setRv({}); }).catch((e) => setErr(String(e))); };
   useEffect(load, [graded]);
 
@@ -78,7 +79,7 @@ export default function HuntingBoard() {
     for (const x of byShow) { m[aiBucket(x)]++; if (x.grade_odds?.ai?.state === "clean") m.clean++; }
     return m;
   }, [byShow]);
-  const shown = byShow.filter((x) => aiPass(x, ai));
+  const shown = byShow.filter((x) => aiPass(x, ai) && outlineMatches(x.grade_odds, outlineF));
   const idsOf = (src: OddsSource, f: (x: HuntingCopy) => boolean) => shown.filter((x) => x.source === src && gradableRaw(x) && f(x)).map((x) => x.listing_id);
   const toCheck = idsOf("ebay", (x) => !x.grade_odds), toCheckTCG = idsOf("tcgplayer", (x) => !x.grade_odds);
   const toAI = idsOf("ebay", (x) => aiBucket(x) === "not"), toAITCG = idsOf("tcgplayer", (x) => aiBucket(x) === "not");
@@ -217,7 +218,8 @@ export default function HuntingBoard() {
         {toCheckTCG.length > 0 && <span className="text-sky-300/80">TCGplayer:</span>}
         {toCheckTCG.length > 0 && <CheckAll listingIds={toCheckTCG} source="tcgplayer" />}
         {toAITCG.length > 0 && <ChainCheck listingIds={toAITCG} source="tcgplayer" label="TCGplayer" compact />}
-        <OutlineScope label="Hunting" listings={shown.filter((x) => x.grade_odds).map((x) => ({ source: x.source, listing_id: x.listing_id }))} />
+        <OutlineFilter value={outlineF} onChange={setOutlineF} />
+        <OutlineScope label="Hunting" onDone={load} listings={shown.filter((x) => x.grade_odds).map((x) => ({ source: x.source, listing_id: x.listing_id }))} />
         <span className="text-gray-500">{shown.length} copies{b.truncated ? " (capped)" : ""}</span>
       </div>
 
