@@ -53,7 +53,7 @@ export function useOutlineView() {
   return { size, setSize, zoom, setZoom, height, step, zoomKey };
 }
 
-function ViewControls({ v, sizes = true }: { v: ReturnType<typeof useOutlineView>; sizes?: boolean }) {
+function ViewControls({ v, sizes = true, grid = false }: { v: ReturnType<typeof useOutlineView>; sizes?: boolean; grid?: boolean }) {
   const btn = (on: boolean) => `px-2 py-0.5 ${on ? "bg-indigo-700 text-white" : "bg-gray-900 text-gray-400 hover:text-gray-200"}`;
   return (
     <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -69,7 +69,7 @@ function ViewControls({ v, sizes = true }: { v: ReturnType<typeof useOutlineView
         <span className="inline-flex rounded border border-gray-700 overflow-hidden">
           {ZOOMS.map((z) => <button key={z} onClick={() => v.setZoom(z)} className={btn(v.zoom === z)}>{z}×</button>)}
         </span>
-        <span className="text-gray-600">M · 1 2 3 5 · drag the picture to pan</span>
+        <span className="text-gray-600">M · 1 2 3 5{grid ? " · every tile, whole card" : " · drag the picture to pan"}</span>
       </span>
     </div>
   );
@@ -502,6 +502,8 @@ export function OutlineRun({ order, onStop, scope, label }: RunProps) {
 // ---- quick-confirm grid ----
 
 const GRID_PAGE = 18;
+const TILE_H = 220;
+const EDIT_MIN_H = 600; // a small tile being adjusted grows to this, across the row
 type TileState = { ticked: boolean; refused?: OutlineRefusal[]; done?: boolean };
 
 export function OutlineGrid({ order, onStop, scope, label }: RunProps) {
@@ -597,6 +599,8 @@ export function OutlineGrid({ order, onStop, scope, label }: RunProps) {
   };
 
   const left = Math.max(0, total - aside.size);
+  // zoom makes every tile bigger, the whole card in view (no panning)
+  const tileH = TILE_H * v.zoom;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -610,17 +614,17 @@ export function OutlineGrid({ order, onStop, scope, label }: RunProps) {
           : "Scans whose lines the AI outline check passed. Every tile starts ticked. "}
         Click a tile to untick it and leave it, or “adjust” to drag its lines here. {HELP}
       </p>
-      <ViewControls v={v} />
+      <ViewControls v={v} sizes={false} grid />
       {err && <p className="text-sm text-rose-300">{err}</p>}
       {!items ? <p className="text-sm text-gray-500">Loading…</p> : items.length === 0 ? <p className="text-sm text-gray-300">Nothing left to quick-confirm.</p> : (
         <>
-          <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(330px, 1fr))" }}>
+          <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Math.round(2 * tileH * PREVIEW_ASPECT + 40)}px), 1fr))` }}>
             {items.map((it) => {
               const st = state[it.id] ?? { ticked: it.grid_ok };
               const editing = a.ed?.id === it.id;
               const toggle = () => !st.done && !busy && !editing && setState((s) => ({ ...s, [it.id]: { ticked: !st.ticked } }));
               return (
-                <div key={it.id} onClick={toggle} style={editing ? { gridColumn: "1 / -1" } : undefined}
+                <div key={it.id} onClick={toggle} style={editing && tileH < EDIT_MIN_H ? { gridColumn: "1 / -1" } : undefined}
                   className={`rounded border p-2 space-y-1 ${editing ? "border-yellow-600 bg-gray-950" : "cursor-pointer"} ${!editing && (st.done ? "border-emerald-700 bg-emerald-950/30 opacity-60" : st.ticked ? "border-indigo-600 bg-gray-950" : "border-gray-800 bg-gray-950/40 opacity-70")}`}>
                   <div className="flex items-center gap-2 text-xs">
                     <input type="checkbox" readOnly checked={st.ticked || !!st.done} className="pointer-events-none" />
@@ -631,7 +635,7 @@ export function OutlineGrid({ order, onStop, scope, label }: RunProps) {
                   <div className="flex flex-wrap gap-2">
                     {it.sides.map((s) => (
                       <div key={s.side} className="space-y-1" onClick={(e) => editing && e.stopPropagation()}>
-                        <SidePicture it={it} s={s} a={a} height={editing ? v.height : 220} zoom={v.zoom} />
+                        <SidePicture it={it} s={s} a={a} height={editing ? Math.max(tileH, EDIT_MIN_H) : tileH} zoom={1} />
                         {editing && a.ed?.side === s.side ? <AdjustBar a={a} /> : !st.done && (
                           <button disabled={busy || (!!a.ed && !editing)} onClick={(e) => { e.stopPropagation(); void a.open(it.id, s.side); }}
                             className="text-[11px] px-1.5 py-0.5 rounded border border-yellow-800 text-yellow-200 hover:bg-yellow-950/50 disabled:opacity-40">adjust {s.side}</button>
