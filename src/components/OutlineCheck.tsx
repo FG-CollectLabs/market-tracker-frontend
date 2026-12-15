@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { announceOddsRefreshed } from "../lib/useOddsReload";
+import { AI_PAUSED_LABEL, useAIPause } from "../lib/aiPause";
 import {
   adjustOutline, fetchOutlineGeometry, fetchOutlineQueue, outlineImageURL, outlineRunDone, validateOutline,
   type GradeOdds,
@@ -689,9 +690,19 @@ function OrderSelect({ order, pick }: { order: OutlineOrder; pick: (o: OutlineOr
   );
 }
 
+// The AI outline check paused on the pre-grader: these runs are a person
+// confirming lines (no AI is queued), so they stay on; only the "AI ✓"
+// list stops growing until it's resumed.
+const OUTLINE_PAUSED_NOTE = "The AI outline check is paused on the pre-grader: no new scans get an AI ✓ until it's resumed. Confirming by eye here still works.";
+function PausedTag() {
+  return <span className="px-1.5 py-0.5 rounded border border-amber-900/70 text-[11px] text-amber-300/80" title={OUTLINE_PAUSED_NOTE}>{AI_PAUSED_LABEL}</span>;
+}
+
 export function OutlineLaunch({ onStart }: { onStart: (mode: "one" | "grid", order: OutlineOrder) => void }) {
   const [counts, setCounts] = useState<{ one: number; grid: number } | null>(null);
   const [order, setOrder] = useState<OutlineOrder>(() => loadPref("outlineCheck.order", ORDERS, "newest"));
+  const pause = useAIPause();
+  const outlinePaused = !!pause && pause.paused.includes("outline");
   useEffect(() => {
     fetchOutlineQueue("one", "newest", 1).then((q) => setCounts({ one: q.one, grid: q.grid })).catch(() => setCounts(null));
   }, []);
@@ -704,10 +715,11 @@ export function OutlineLaunch({ onStart }: { onStart: (mode: "one" | "grid", ord
         Check outlines{counts ? ` (${counts.one})` : ""}
       </button>
       <button onClick={() => onStart("grid", order)} className="px-3 py-1 rounded border border-cyan-800 text-cyan-200 hover:bg-cyan-950/50"
-        title="Confirm, in pages, the watchlist scans whose lines the AI outline check passed">
+        title={`Confirm, in pages, the watchlist scans whose lines the AI outline check passed${outlinePaused ? `\n\n${OUTLINE_PAUSED_NOTE}` : ""}`}>
         Quick confirm{counts ? ` (${counts.grid})` : ""}
       </button>
       <OrderSelect order={order} pick={pick} />
+      {outlinePaused && <PausedTag />}
     </span>
   );
 }
@@ -720,6 +732,8 @@ export function OutlineScope({ listings, label, onDone }: { listings: OutlineSco
   const scope = useMemo(() => listings.slice(0, 5000), [keyStr]); // eslint-disable-line react-hooks/exhaustive-deps
   const [counts, setCounts] = useState<{ one: number; grid: number } | null>(null);
   const [order, setOrder] = useState<OutlineOrder>(() => loadPref("outlineCheck.boardOrder", ORDERS, "ending"));
+  const pause = useAIPause();
+  const outlinePaused = !!pause && pause.paused.includes("outline");
   const [run, setRun] = useState<{ mode: "one" | "grid"; scope: OutlineScopeKey[] } | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -751,10 +765,11 @@ export function OutlineScope({ listings, label, onDone }: { listings: OutlineSco
         Check outlines{counts ? ` (${counts.one})` : ""}
       </button>
       <button onClick={() => setRun({ mode: "grid", scope })} className="px-2 py-1 rounded border border-cyan-800 text-cyan-200 hover:bg-cyan-950/50"
-        title="Quick-confirm this view's scans in pages: the AI-passed ones start ticked">
+        title={`Quick-confirm this view's scans in pages: the AI-passed ones start ticked${outlinePaused ? `\n\n${OUTLINE_PAUSED_NOTE}` : ""}`}>
         Quick confirm{counts ? ` (${counts.one}${counts.grid < counts.one ? ` · ${counts.grid} AI ✓` : ""})` : ""}
       </button>
       <OrderSelect order={order} pick={pick} />
+      {outlinePaused && <PausedTag />}
       {run && (
         <div className="fixed inset-0 z-40 overflow-auto bg-gray-950 p-4 text-sm">
           {run.mode === "grid"

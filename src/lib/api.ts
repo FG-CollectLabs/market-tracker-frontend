@@ -1729,12 +1729,18 @@ export interface GradeOdds {
 
 // ---- Full AI check (pre-grader) -------------------------------------------------
 
-export type AIState = "not_checked" | "waiting_pregrade" | "sending" | "queued" | "checking" | "clean" | "issues" | "removed" | "failed" | "partial" | "skipped";
+export type AIState = "not_checked" | "waiting_pregrade" | "sending" | "queued" | "paused" | "checking" | "clean" | "issues" | "removed" | "failed" | "partial" | "skipped";
 export interface AIStatus {
   state: AIState; copy_id?: number; feed_id?: string; kind?: "graded" | "raw"; validated: boolean; clean: boolean;
   issues?: string[]; removed?: string; ahead?: number; error?: string; review_url?: string;
-  checks?: Record<string, { applies: boolean; done: boolean; at?: string; ok?: boolean; detail?: unknown }>;
+  checks?: Record<string, { applies: boolean; done: boolean; at?: string; ok?: boolean; detail?: unknown; paused?: boolean }>;
   checked_at?: string; updated_at: string;
+  paused?: string[]; // checks the pre-grader's AI won't run now
+}
+// The pre-grader's AI pause (Settings › AI jobs): all = a full AI check runs nothing.
+export interface AIPause { all: boolean; paused: string[]; checked_at: string; error?: string }
+export function fetchAIPause(refresh = false): Promise<AIPause> {
+  return adminFetch(`/v1/admin/ai-pause${refresh ? "?refresh=1" : ""}`);
 }
 export function requestAICheck(body: { copy_id?: number; feed_id?: string; source?: string; listing_id?: string }): Promise<{ ai: AIStatus }> {
   return adminFetch(`/v1/admin/ai-check`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
