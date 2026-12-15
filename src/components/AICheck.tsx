@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchAIStatus, requestAICheck, type AIStatus } from "../lib/api";
+import { AI_PAUSED_LABEL, AI_PAUSED_TITLE, aiPauseChanged, isPausedError, useAIPause } from "../lib/aiPause";
 
 // "Full AI check": asks the pre-grader to run every AI check on this copy now
 // (photos, slab label, outline, condition; ~2-3 minutes), and the badge for
@@ -7,7 +8,7 @@ import { fetchAIStatus, requestAICheck, type AIStatus } from "../lib/api";
 // were), graded listings by their feed id, anything else by copy id.
 
 const LABEL: Record<string, string> = {
-  not_checked: "not AI checked", waiting_pregrade: "AI after the pre-grade…", skipped: "AI skipped", sending: "sending photos…", queued: "AI queued", checking: "AI checking…",
+  not_checked: "not AI checked", waiting_pregrade: "AI after the pre-grade…", skipped: "AI skipped", sending: "sending photos…", queued: "AI queued", paused: "AI paused", checking: "AI checking…",
   clean: "AI validated ✓", issues: "AI validated · issues", removed: "AI: removed", failed: "AI check failed", partial: "AI: partly checked",
 };
 const TONE: Record<string, string> = {
@@ -15,7 +16,7 @@ const TONE: Record<string, string> = {
   removed: "border-rose-900 bg-rose-950/40 text-rose-200", failed: "border-rose-900 bg-rose-950/30 text-rose-300",
   queued: "border-sky-900 bg-sky-950/40 text-sky-200", checking: "border-sky-900 bg-sky-950/40 text-sky-200",
   sending: "border-sky-900 bg-sky-950/40 text-sky-200", waiting_pregrade: "border-indigo-900 bg-indigo-950/40 text-indigo-200",
-  skipped: "border-gray-700 text-gray-500",
+  skipped: "border-gray-700 text-gray-500", paused: "border-amber-900/70 text-amber-300/80",
 };
 const busyStates = new Set(["sending", "queued", "checking"]);
 
@@ -25,6 +26,7 @@ export default function AICheck({ initial, copyId, feedId, source, listingId }: 
   const [ai, setAi] = useState<AIStatus | null>(initial ?? null);
   const [err, setErr] = useState("");
   const [asking, setAsking] = useState(false);
+  const pause = useAIPause();
   useEffect(() => setAi(initial ?? null), [initial]);
   const timer = useRef<number | null>(null);
 
@@ -35,6 +37,7 @@ export default function AICheck({ initial, copyId, feedId, source, listingId }: 
       if (!body) return;
       setAi((await requestAICheck(body)).ai);
     } catch (e) {
+      if (isPausedError(e)) { aiPauseChanged(); return; }
       setErr(String(e).replace(/^Error: /, ""));
     } finally {
       setAsking(false);
@@ -66,6 +69,7 @@ export default function AICheck({ initial, copyId, feedId, source, listingId }: 
     ai?.removed ? `Removed: ${ai.removed}` : "",
     ai?.error ? `Error: ${ai.error}` : "",
     ai?.checked_at ? `Checked ${new Date(ai.checked_at).toLocaleString()}` : "",
+    ai?.paused?.length ? `Paused on the pre-grader: ${ai.paused.join(", ")} (waits until AI is resumed)` : "",
     "Full AI check: slab label (graded), outline, corners and edges",
   ].filter(Boolean).join("\n");
   const showButton = !busyStates.has(state) && state !== "waiting_pregrade";
@@ -80,7 +84,10 @@ export default function AICheck({ initial, copyId, feedId, source, listingId }: 
               {LABEL[state]}{state === "queued" && ai?.ahead ? ` (${ai.ahead} ahead)` : ""}
             </span>
       )}
-      {showButton && (
+      {showButton && pause?.all && (
+        <button disabled title={AI_PAUSED_TITLE} className="text-amber-300/70 cursor-default">{AI_PAUSED_LABEL}</button>
+      )}
+      {showButton && !pause?.all && (
         <button onClick={ask} disabled={asking} title="Run every AI check on this copy now (~3 minutes)"
           className="text-indigo-300 hover:text-indigo-200 disabled:opacity-50">
           {asking ? "asking…" : state === "not_checked" ? "Full AI check" : state === "failed" ? "retry" : "re-check"}

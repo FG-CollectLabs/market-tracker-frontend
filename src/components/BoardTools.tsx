@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { bulkCheckGradeOdds, chainAICheck, type ChainFilter, pricesNote } from "../lib/api";
+import { AI_PAUSED_LABEL, AI_PAUSED_TITLE, aiPauseChanged, isPausedError, useAIPause } from "../lib/aiPause";
 
 // AutoMore: loads the next page when its row scrolls into view (infinite
 // scroll), with the button kept for keyboards and as a fallback.
@@ -64,12 +65,14 @@ export function ChainCheck({ listingIds, source = "ebay", label, compact }: { li
   const [msg, setMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<ChainFilter>("ten_possible");
   const [minP, setMinP] = useState(25);
+  const pause = useAIPause();
   if (listingIds.length === 0 && !msg) return null;
+  const aiOff = !!pause?.all;
   return (
     <span className="inline-flex flex-wrap items-center gap-1 text-xs">
       {listingIds.length > 0 && <>
-        <button type="button" disabled={busy}
-          title="The programmatic pre-grade first (centering, corners, edges), then the AI check on the copies that pass, each as soon as its pre-grade lands. Runs on the server."
+        <button type="button" disabled={busy || aiOff}
+          title={aiOff ? AI_PAUSED_TITLE : "The programmatic pre-grade first (centering, corners, edges), then the AI check on the copies that pass, each as soon as its pre-grade lands. Runs on the server."}
           onClick={async () => {
             setBusy(true); setMsg(null);
             try {
@@ -81,13 +84,14 @@ export function ChainCheck({ listingIds, source = "ebay", label, compact }: { li
               if (r.over_limit) parts.push(`${r.over_limit} over the ${r.item_limit} limit`);
               setMsg(`${parts.join(" · ")}. Up to ${r.ai_limit} AI checks this run${pricesNote(r.prices)}.`);
             } catch (e) {
-              setMsg(`Couldn't start: ${e instanceof Error ? e.message : String(e)}`);
+              if (isPausedError(e)) aiPauseChanged();
+              setMsg(isPausedError(e) ? `${AI_PAUSED_LABEL}: nothing was started.` : `Couldn't start: ${e instanceof Error ? e.message : String(e)}`);
             } finally {
               setBusy(false);
             }
           }}
           className="px-2 py-1 rounded border border-fuchsia-800 text-fuchsia-200 hover:bg-fuchsia-950/60 disabled:opacity-40">
-          {busy ? "Starting…" : `${label ?? "Pre-grade → AI"} (${listingIds.length})`}
+          {aiOff ? `${label ?? "Pre-grade → AI"}: ${AI_PAUSED_LABEL}` : busy ? "Starting…" : `${label ?? "Pre-grade → AI"} (${listingIds.length})`}
         </button>
         {!compact && <select value={filter} onChange={(e) => setFilter(e.target.value as ChainFilter)} title="Which pre-graded copies go on to the AI check"
           className="rounded border border-gray-700 bg-gray-950 px-1 py-0.5 text-[11px] text-gray-200">

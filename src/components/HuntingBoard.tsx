@@ -20,7 +20,7 @@ const SRC: Record<string, string> = { tcgplayer: "TCGplayer", ebay: "eBay sold m
 // AI filter: where a copy is with the pre-grader's full AI check.
 type AIFilter = "" | "done" | "clean" | "running" | "not";
 const AI_DONE = new Set(["clean", "issues", "partial", "removed"]);
-const AI_RUNNING = new Set(["waiting_pregrade", "sending", "queued", "checking"]);
+const AI_RUNNING = new Set(["waiting_pregrade", "sending", "queued", "paused", "checking"]);
 function aiBucket(x: HuntingCopy): Exclude<AIFilter, "" | "clean"> {
   const st = x.grade_odds?.ai?.state;
   if (st && AI_DONE.has(st)) return "done";

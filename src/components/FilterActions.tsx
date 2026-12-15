@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { announceOddsRefreshed } from "../lib/useOddsReload";
+import { AI_PAUSED_LABEL, AI_PAUSED_TITLE, aiPauseChanged, isPausedError, useAIPause } from "../lib/aiPause";
 import { bulkAICheck, bulkCheckGradeOdds, bulkRefreshOdds, chainAICheck, fetchPriceFreshness, pricesNote, refreshPrices, type AIState, type ChainFilter, type TargetHit } from "../lib/api";
 
 // Bulk actions on the listings a board's filters are showing: pre-grade every
@@ -31,6 +32,7 @@ const hasPhotos = (h: TargetHit) => h.image_count == null || h.image_count >= 2;
 export default function FilterActions({ hits, onReload, label }: { hits: TargetHit[]; onReload: () => void; label: string }) {
   const [runs, setRuns] = useState<Run[]>(loadRuns);
   const [busy, setBusy] = useState<"" | Kind | "refresh" | "chain">("");
+  const pause = useAIPause();
   const [chainFilter, setChainFilter] = useState<ChainFilter>("ten_possible");
   // how fresh the shown cards' prices are (the ones you'd bid on)
   const [fresh, setFresh] = useState<{ count: number; stale: number; refreshing: number } | null>(null);
@@ -60,7 +62,7 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
     && (!h.grade_odds || (h.grade_odds.status === "failed" && h.grade_odds.copy_id == null))), [hits]);
   const toAI = useMemo(() => hits.filter((h) => {
     const s = aiOf(h)?.state;
-    if (s && s !== "not_checked" && s !== "failed") return false;
+    if (s && s !== "not_checked" && s !== "failed") return false; // paused ones are already requested
     return h.grade_key === "raw" ? h.source === "ebay" && hasPhotos(h) : h.source === "ebay" || h.source === "fanatics";
   }), [hits]);
   const toRefresh = useMemo(() => [...new Set(hits.map((h) => h.grade_odds?.copy_id != null ? h.grade_odds.id : 0).filter(Boolean))], [hits]);
@@ -73,7 +75,7 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
       if (AI_BUSY.includes(aiOf(h)?.state as AIState)) keys.set(keyOf(h), "ai");
       else if (oddsBusy(h) && !keys.has(keyOf(h))) keys.set(keyOf(h), "pregrade");
     }
-    let done = 0, sending = 0, queued = 0, checking = 0, gone = 0, ahead = 0;
+    let done = 0, sending = 0, queued = 0, checking = 0, gone = 0, ahead = 0, paused = 0;
     for (const [k, kind] of keys) {
       const h = byKey.get(k);
       if (!h) { gone++; done++; continue; } // ended or filtered out
@@ -88,12 +90,13 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
       if (s && AI_DONE.includes(s)) done++;
       else if (s === "checking") checking++;
       else if (s === "waiting_pregrade") { if (oddsBusy(h) || !h.grade_odds) sending++; else queued++; }
+      else if (s === "paused") paused++; // waits for the pre-grader's AI to be resumed
       else if (s === "queued") { queued++; ahead = Math.max(ahead, a?.ahead ?? 0); }
       else sending++;
     }
-    return { total: keys.size, done, sending, queued, checking, gone, ahead };
+    return { total: keys.size, done, sending, queued, checking, gone, ahead, paused };
   }, [runs, hits, byKey]);
-  const active = prog.total > 0 && prog.done < prog.total;
+  const active = prog.total > 0 && prog.done + prog.paused < prog.total;
 
   // follow the queue while something's in it; forget runs once they finish
   useEffect(() => {
@@ -140,7 +143,8 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
       setFreshTick((t) => t + 1);
       onReload();
     } catch (e) {
-      setMsg({ ok: false, text: `AI check failed: ${e instanceof Error ? e.message : String(e)}` });
+      if (isPausedError(e)) aiPauseChanged();
+      setMsg({ ok: false, text: isPausedError(e) ? `${AI_PAUSED_LABEL}: nothing was queued.` : `AI check failed: ${e instanceof Error ? e.message : String(e)}` });
     } finally { setBusy(""); }
   };
 
@@ -166,7 +170,8 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
       setFreshTick((t) => t + 1);
       onReload();
     } catch (e) {
-      setMsg({ ok: false, text: `Pre-grade → AI failed: ${e instanceof Error ? e.message : String(e)}` });
+      if (isPausedError(e)) aiPauseChanged();
+      setMsg({ ok: false, text: isPausedError(e) ? `${AI_PAUSED_LABEL}: nothing was started (pre-grade all still works).` : `Pre-grade → AI failed: ${e instanceof Error ? e.message : String(e)}` });
     } finally { setBusy(""); }
   };
 
@@ -183,6 +188,7 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
   };
 
   const btn = "px-2 py-1 rounded border text-xs disabled:opacity-40 disabled:cursor-default";
+  const aiOff = !!pause?.all;
   const pct = prog.total ? Math.round((100 * prog.done) / prog.total) : 0;
   return (
     <div className="space-y-1.5 print:hidden">
@@ -192,14 +198,14 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
           title="Send every raw eBay copy shown that hasn't been pre-graded (front and back photos) to the grading predictor">
           {busy === "pregrade" ? "Sending…" : `Pre-grade all (${toPregrade.length})`}
         </button>
-        <button disabled={busy !== "" || toAI.length === 0} onClick={ai} className={`${btn} border-violet-800 text-violet-200 hover:bg-violet-950/60`}
-          title="The pre-grader's full AI check (label, outline, corners & edges) on every copy shown that hasn't had one: raw copies are pre-graded first if needed. 50 a click.">
-          {busy === "ai" ? "Queuing…" : `AI check all (${toAI.length})`}
+        <button disabled={busy !== "" || toAI.length === 0 || aiOff} onClick={ai} className={`${btn} border-violet-800 text-violet-200 hover:bg-violet-950/60`}
+          title={aiOff ? AI_PAUSED_TITLE : "The pre-grader's full AI check (label, outline, corners & edges) on every copy shown that hasn't had one: raw copies are pre-graded first if needed. 50 a click."}>
+          {aiOff ? `AI check all: ${AI_PAUSED_LABEL}` : busy === "ai" ? "Queuing…" : `AI check all (${toAI.length})`}
         </button>
         <span className="inline-flex items-center gap-1">
-          <button disabled={busy !== "" || toChain.length === 0} onClick={chain} className={`${btn} border-fuchsia-800 text-fuchsia-200 hover:bg-fuchsia-950/60`}
-            title="The programmatic pre-grade first (centering, corners, edges), then the AI check on the copies that pass, each as soon as its pre-grade lands. Runs on the server: you can close the page.">
-            {busy === "chain" ? "Starting…" : `Pre-grade → AI (${toChain.length})`}
+          <button disabled={busy !== "" || toChain.length === 0 || aiOff} onClick={chain} className={`${btn} border-fuchsia-800 text-fuchsia-200 hover:bg-fuchsia-950/60`}
+            title={aiOff ? `${AI_PAUSED_TITLE} Pre-grade all still works.` : "The programmatic pre-grade first (centering, corners, edges), then the AI check on the copies that pass, each as soon as its pre-grade lands. Runs on the server: you can close the page."}>
+            {aiOff ? `Pre-grade → AI: ${AI_PAUSED_LABEL}` : busy === "chain" ? "Starting…" : `Pre-grade → AI (${toChain.length})`}
           </button>
           <select value={chainFilter} onChange={(e) => setChainFilter(e.target.value as ChainFilter)} title="Which pre-graded copies go on to the AI check"
             className="rounded border border-gray-700 bg-gray-950 px-1 py-0.5 text-[11px] text-gray-200">
@@ -241,6 +247,7 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
             {prog.checking > 0 && <span className="text-sky-300"> · {prog.checking} checking</span>}
             {prog.queued > 0 && <span className="text-amber-300"> · {prog.queued} queued{prog.ahead ? ` (${prog.ahead} ahead in the rush queue)` : ""}</span>}
             {prog.sending > 0 && <span> · {prog.sending} sending</span>}
+            {prog.paused > 0 && <span className="text-amber-300/80" title={AI_PAUSED_TITLE}> · {prog.paused} waiting: {AI_PAUSED_LABEL}</span>}
             {prog.gone > 0 && <span className="text-gray-500"> · {prog.gone} no longer shown</span>}
             {active ? <span className="text-gray-500"> · updates every 20s</span>
               : <button onClick={() => { setRuns([]); saveRuns([]); }} className="ml-2 text-gray-500 hover:text-gray-300">dismiss</button>}
