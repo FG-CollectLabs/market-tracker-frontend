@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchAIStatus, requestAICheck, type AIStatus } from "../lib/api";
-import { AI_PAUSED_LABEL, AI_PAUSED_TITLE, aiPauseChanged, isPausedError, useAIPause } from "../lib/aiPause";
+import { AI_LIMIT_LABEL, AI_LIMIT_TITLE, AI_PAUSED_LABEL, AI_PAUSED_TITLE, aiPauseChanged, budgetNote, isLimitError, isPausedError, useAIPause } from "../lib/aiPause";
 
 // "Full AI check": asks the pre-grader to run every AI check on this copy now
 // (photos, slab label, outline, condition; ~2-3 minutes), and the badge for
@@ -9,6 +9,7 @@ import { AI_PAUSED_LABEL, AI_PAUSED_TITLE, aiPauseChanged, isPausedError, useAIP
 
 const LABEL: Record<string, string> = {
   not_checked: "not AI checked", waiting_pregrade: "AI after the pre-grade…", skipped: "AI skipped", sending: "sending photos…", queued: "AI queued", paused: "AI paused", checking: "AI checking…",
+  limited: AI_LIMIT_LABEL, ready: "ready for AI check",
   clean: "AI validated ✓", issues: "AI validated · issues", removed: "AI: removed", failed: "AI check failed", partial: "AI: partly checked",
 };
 const TONE: Record<string, string> = {
@@ -17,6 +18,7 @@ const TONE: Record<string, string> = {
   queued: "border-sky-900 bg-sky-950/40 text-sky-200", checking: "border-sky-900 bg-sky-950/40 text-sky-200",
   sending: "border-sky-900 bg-sky-950/40 text-sky-200", waiting_pregrade: "border-indigo-900 bg-indigo-950/40 text-indigo-200",
   skipped: "border-gray-700 text-gray-500", paused: "border-amber-900/70 text-amber-300/80",
+  limited: "border-amber-900/70 text-amber-300/80", ready: "border-violet-900 bg-violet-950/30 text-violet-200",
 };
 const busyStates = new Set(["sending", "queued", "checking"]);
 
@@ -38,6 +40,7 @@ export default function AICheck({ initial, copyId, feedId, source, listingId }: 
       setAi((await requestAICheck(body)).ai);
     } catch (e) {
       if (isPausedError(e)) { aiPauseChanged(); return; }
+      if (isLimitError(e)) { aiPauseChanged(); setAi((a) => ({ ...(a ?? { validated: false, clean: false, updated_at: new Date().toISOString() }), state: "limited" })); return; }
       setErr(String(e).replace(/^Error: /, ""));
     } finally {
       setAsking(false);
@@ -67,12 +70,15 @@ export default function AICheck({ initial, copyId, feedId, source, listingId }: 
   const title = [
     ai?.issues?.length ? `Found: ${ai.issues.join(", ")}` : "",
     ai?.removed ? `Removed: ${ai.removed}` : "",
-    ai?.error ? `Error: ${ai.error}` : "",
+    ai?.error && state !== "ready" ? `Error: ${ai.error}` : "",
     ai?.checked_at ? `Checked ${new Date(ai.checked_at).toLocaleString()}` : "",
     ai?.paused?.length ? `Paused on the pre-grader: ${ai.paused.join(", ")} (waits until AI is resumed)` : "",
+    ai?.limited?.length ? `${AI_LIMIT_LABEL}: ${ai.limited.join(", ")} not run (not retried; click again tomorrow)` : "",
+    state === "ready" ? "Pre-graded and passed: the AI check waits for your click" : "",
     "Full AI check: slab label (graded), outline, corners and edges",
   ].filter(Boolean).join("\n");
   const showButton = !busyStates.has(state) && state !== "waiting_pregrade";
+  const spent = !!pause?.budget?.limit_reached;
   return (
     <span className="inline-flex items-center gap-1 text-[11px]">
       {state !== "not_checked" && (
@@ -87,10 +93,13 @@ export default function AICheck({ initial, copyId, feedId, source, listingId }: 
       {showButton && pause?.all && (
         <button disabled title={AI_PAUSED_TITLE} className="text-amber-300/70 cursor-default">{AI_PAUSED_LABEL}</button>
       )}
-      {showButton && !pause?.all && (
-        <button onClick={ask} disabled={asking} title="Run every AI check on this copy now (~3 minutes)"
+      {showButton && !pause?.all && spent && (
+        <button disabled title={AI_LIMIT_TITLE} className="text-amber-300/70 cursor-default">{AI_LIMIT_LABEL}</button>
+      )}
+      {showButton && !pause?.all && !spent && (
+        <button onClick={ask} disabled={asking} title={`Run every AI check on this copy now (~3 minutes, up to 7 AI jobs)${pause?.budget ? `\n${budgetNote(pause.budget)}` : ""}`}
           className="text-indigo-300 hover:text-indigo-200 disabled:opacity-50">
-          {asking ? "asking…" : state === "not_checked" ? "Full AI check" : state === "failed" ? "retry" : "re-check"}
+          {asking ? "asking…" : state === "not_checked" || state === "ready" || state === "limited" ? "Full AI check" : state === "failed" ? "retry" : "re-check"}
         </button>
       )}
       {err && <span className="text-rose-400" title={err}>{err.includes("Sign in") ? "sign in" : err.length > 60 ? err.slice(0, 60) + "…" : err}</span>}

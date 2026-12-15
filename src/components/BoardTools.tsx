@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { bulkCheckGradeOdds, chainAICheck, type ChainFilter, pricesNote } from "../lib/api";
-import { AI_PAUSED_LABEL, AI_PAUSED_TITLE, aiPauseChanged, isPausedError, useAIPause } from "../lib/aiPause";
+import { bulkAICheck, bulkAICount, bulkCheckGradeOdds, chainAICheck, type ChainFilter, pricesNote } from "../lib/api";
+import { AI_LIMIT_LABEL, AI_LIMIT_TITLE, AI_PAUSED_LABEL, AI_PAUSED_TITLE, aiPauseChanged, isLimitError, isPausedError, useAIPause } from "../lib/aiPause";
 
 // AutoMore: loads the next page when its row scrolls into view (infinite
 // scroll), with the button kept for keyboards and as a fallback.
@@ -57,9 +57,9 @@ export function CheckAll({ listingIds, source = "ebay" }: { listingIds: string[]
   );
 }
 
-// Pre-grade, then AI check: the programmatic pre-grade first, then the AI
-// check on the copies that pass, each as its pre-grade lands (server-side;
-// up to 300 copies and 50 AI checks a click).
+// Pre-grade, then AI check: the programmatic pre-grade first; raw copies that
+// pass are marked "ready for AI check" (AIReady sends them, counted first),
+// slabs go to the AI now within today's limit (server-side; 300 copies a click).
 export function ChainCheck({ listingIds, source = "ebay", label, compact }: { listingIds: string[]; source?: "ebay" | "cc" | "tcgplayer"; label?: string; compact?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -68,30 +68,31 @@ export function ChainCheck({ listingIds, source = "ebay", label, compact }: { li
   const pause = useAIPause();
   if (listingIds.length === 0 && !msg) return null;
   const aiOff = !!pause?.all;
+  const aiSpent = !aiOff && !!pause?.budget?.limit_reached;
   return (
     <span className="inline-flex flex-wrap items-center gap-1 text-xs">
       {listingIds.length > 0 && <>
-        <button type="button" disabled={busy || aiOff}
-          title={aiOff ? AI_PAUSED_TITLE : "The programmatic pre-grade first (centering, corners, edges), then the AI check on the copies that pass, each as soon as its pre-grade lands. Runs on the server."}
+        <button type="button" disabled={busy || aiOff || aiSpent}
+          title={aiOff ? AI_PAUSED_TITLE : aiSpent ? AI_LIMIT_TITLE : "The programmatic pre-grade first (centering, corners, edges); the copies that pass are marked ready for AI check, and AI check ready sends them (counted first). Slabs go to the AI now, within today's limit. Runs on the server."}
           onClick={async () => {
             setBusy(true); setMsg(null);
             try {
               const r = await chainAICheck(listingIds.map((id) => ({ source, listing_id: id })), filter, filter === "min_p" ? minP / 100 : undefined);
-              const parts = [`${r.waiting_pregrade} pre-grading, AI next`];
+              const parts = [`${r.waiting_pregrade} pre-grading, then ready for AI check`];
               if (r.rushed) parts.push(`${r.rushed} AI-queued now`);
               if (r.skipped) parts.push(`${r.skipped} skipped`);
               if (r.failed) parts.push(`${r.failed} couldn't be sent`);
               if (r.over_limit) parts.push(`${r.over_limit} over the ${r.item_limit} limit`);
-              setMsg(`${parts.join(" · ")}. Up to ${r.ai_limit} AI checks this run${pricesNote(r.prices)}.`);
+              setMsg(`${parts.join(" · ")}${pricesNote(r.prices)}.`);
             } catch (e) {
-              if (isPausedError(e)) aiPauseChanged();
-              setMsg(isPausedError(e) ? `${AI_PAUSED_LABEL}: nothing was started.` : `Couldn't start: ${e instanceof Error ? e.message : String(e)}`);
+              if (isPausedError(e) || isLimitError(e)) aiPauseChanged();
+              setMsg(isPausedError(e) ? `${AI_PAUSED_LABEL}: nothing was started.` : isLimitError(e) ? `${AI_LIMIT_LABEL}: nothing was started.` : `Couldn't start: ${e instanceof Error ? e.message : String(e)}`);
             } finally {
               setBusy(false);
             }
           }}
           className="px-2 py-1 rounded border border-fuchsia-800 text-fuchsia-200 hover:bg-fuchsia-950/60 disabled:opacity-40">
-          {aiOff ? `${label ?? "Pre-grade → AI"}: ${AI_PAUSED_LABEL}` : busy ? "Starting…" : `${label ?? "Pre-grade → AI"} (${listingIds.length})`}
+          {aiOff ? `${label ?? "Pre-grade → AI"}: ${AI_PAUSED_LABEL}` : aiSpent ? `${label ?? "Pre-grade → AI"}: ${AI_LIMIT_LABEL}` : busy ? "Starting…" : `${label ?? "Pre-grade → AI"} (${listingIds.length})`}
         </button>
         {!compact && <select value={filter} onChange={(e) => setFilter(e.target.value as ChainFilter)} title="Which pre-graded copies go on to the AI check"
           className="rounded border border-gray-700 bg-gray-950 px-1 py-0.5 text-[11px] text-gray-200">
@@ -102,6 +103,58 @@ export function ChainCheck({ listingIds, source = "ebay", label, compact }: { li
         {!compact && filter === "min_p" && <><input value={minP} onChange={(e) => setMinP(Math.max(1, Math.min(99, Number(e.target.value) || 0)))}
           className="w-10 rounded border border-gray-700 bg-gray-950 px-1 py-0.5 text-[11px] text-gray-200 tabular-nums" />%</>}
       </>}
+      {msg && <span className="text-gray-400">{msg}</span>}
+    </span>
+  );
+}
+
+// AIReady: the full AI check on copies a person picked (the "ready" ones a
+// pre-grade passed, or any shown): counts first ("N copies, up to N×7 AI
+// jobs, X left today"), sends what today's limit covers, stops at the first
+// "AI limit reached". Nothing here sends AI on its own.
+export function AIReady({ listingIds, source = "ebay", label = "AI check ready" }: { listingIds: string[]; source?: "ebay" | "cc" | "tcgplayer" | "fanatics"; label?: string }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const pause = useAIPause();
+  if (listingIds.length === 0 && !msg) return null;
+  const aiOff = !!pause?.all;
+  const aiSpent = !aiOff && !!pause?.budget?.limit_reached;
+  const run = async () => {
+    const items = listingIds.map((id) => ({ source, listing_id: id }));
+    setBusy(true); setMsg(null);
+    try {
+      const c = await bulkAICount(items);
+      if (c.would_send === 0) {
+        if (c.budget?.limit_reached) aiPauseChanged();
+        setMsg(c.budget?.limit_reached ? `${AI_LIMIT_LABEL}: nothing was sent.` : "nothing to send (already checked or queued)");
+        return;
+      }
+      const left = c.left_today != null ? `, ${c.left_today} left today` : "";
+      const capped = c.eligible > c.would_send ? `\n\nOnly the first ${c.would_send} of ${c.eligible} go this click.` : "";
+      if (!window.confirm(`${c.would_send} cop${c.would_send === 1 ? "y" : "ies"}: up to ${c.jobs_max} AI jobs (≤${c.jobs_per_copy} each${left}).${capped}\n\nSend ${c.would_send}?`)) return;
+      const r = await bulkAICheck(items);
+      const parts = [`${r.sent} AI-queued`];
+      if (r.ai_limit_reached) parts.push(`${AI_LIMIT_LABEL}: ${r.not_sent ?? 0} not sent`);
+      if (r.over_limit) parts.push(`${r.over_limit} over this click's ${r.limit}`);
+      if (r.skipped) parts.push(`${r.skipped} skipped`);
+      if (r.ai_limit_reached || r.budget?.limit_reached) aiPauseChanged();
+      setMsg(`${parts.join(" · ")}${pricesNote(r.prices)}.`);
+    } catch (e) {
+      if (isPausedError(e) || isLimitError(e)) aiPauseChanged();
+      setMsg(isPausedError(e) ? `${AI_PAUSED_LABEL}: nothing was sent.` : isLimitError(e) ? `${AI_LIMIT_LABEL}: nothing was sent.` : `Couldn't send: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1 text-xs">
+      {listingIds.length > 0 && (
+        <button type="button" disabled={busy || aiOff || aiSpent} onClick={run}
+          title={aiOff ? AI_PAUSED_TITLE : aiSpent ? AI_LIMIT_TITLE : `The pre-grader's full AI check on these ${listingIds.length}: shows the count and AI jobs first${pause?.budget ? ` (${pause.budget.left} of ${pause.budget.daily_cap} left today)` : ""}`}
+          className="px-2 py-1 rounded border border-violet-800 text-violet-200 hover:bg-violet-950/60 disabled:opacity-40">
+          {aiOff ? `${label}: ${AI_PAUSED_LABEL}` : aiSpent ? `${label}: ${AI_LIMIT_LABEL}` : busy ? "Counting…" : `${label} (${listingIds.length})`}
+        </button>
+      )}
       {msg && <span className="text-gray-400">{msg}</span>}
     </span>
   );

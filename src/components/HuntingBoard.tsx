@@ -7,7 +7,7 @@ import ActionCell, { ShowFilter, countShows, showOf, type Show } from "./ActionC
 import GradeOddsBadge from "./GradeOddsBadge";
 import AICheck from "./AICheck";
 import { CheckCentering } from "./CheckCentering";
-import { CheckAll, ChainCheck } from "./BoardTools";
+import { AIReady, CheckAll, ChainCheck } from "./BoardTools";
 import { cardThumb } from "../lib/thumb";
 
 // Hunting: watchlist cards being actively hunted (any game) and every live
@@ -82,7 +82,9 @@ export default function HuntingBoard() {
   const shown = byShow.filter((x) => aiPass(x, ai) && outlineMatches(x.grade_odds, outlineF));
   const idsOf = (src: OddsSource, f: (x: HuntingCopy) => boolean) => shown.filter((x) => x.source === src && gradableRaw(x) && f(x)).map((x) => x.listing_id);
   const toCheck = idsOf("ebay", (x) => !x.grade_odds), toCheckTCG = idsOf("tcgplayer", (x) => !x.grade_odds);
-  const toAI = idsOf("ebay", (x) => aiBucket(x) === "not"), toAITCG = idsOf("tcgplayer", (x) => aiBucket(x) === "not");
+  const isReady = (x: HuntingCopy) => x.grade_odds?.ai?.state === "ready";
+  const toAI = idsOf("ebay", (x) => aiBucket(x) === "not" && !isReady(x)), toAITCG = idsOf("tcgplayer", (x) => aiBucket(x) === "not" && !isReady(x));
+  const readyAI = idsOf("ebay", isReady), readyTCG = idsOf("tcgplayer", isReady);
 
   const [scanMsg, setScanMsg] = useState("");
   const scanKeys = picked.size ? [...picked] : [];
@@ -215,9 +217,11 @@ export default function HuntingBoard() {
         {picked.size > 0 && <button onClick={() => setPicked(new Set())} className="text-indigo-300 hover:text-indigo-200">all cards ({picked.size} ticked)</button>}
         {toCheck.length > 0 && <CheckAll listingIds={toCheck} />}
         <ChainCheck listingIds={toAI} />
+        <AIReady listingIds={readyAI} />
         {toCheckTCG.length > 0 && <span className="text-sky-300/80">TCGplayer:</span>}
         {toCheckTCG.length > 0 && <CheckAll listingIds={toCheckTCG} source="tcgplayer" />}
         {toAITCG.length > 0 && <ChainCheck listingIds={toAITCG} source="tcgplayer" label="TCGplayer" compact />}
+        <AIReady listingIds={readyTCG} source="tcgplayer" label="TCGplayer AI check ready" />
         <OutlineFilter value={outlineF} onChange={setOutlineF} />
         <OutlineScope label="Hunting" onDone={load} listings={shown.filter((x) => x.grade_odds).map((x) => ({ source: x.source, listing_id: x.listing_id }))} />
         <span className="text-gray-500">{shown.length} copies{b.truncated ? " (capped)" : ""}</span>

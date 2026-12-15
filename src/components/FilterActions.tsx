@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { announceOddsRefreshed } from "../lib/useOddsReload";
-import { AI_PAUSED_LABEL, AI_PAUSED_TITLE, aiPauseChanged, isPausedError, useAIPause } from "../lib/aiPause";
-import { bulkAICheck, bulkCheckGradeOdds, bulkRefreshOdds, chainAICheck, fetchPriceFreshness, pricesNote, refreshPrices, type AIState, type ChainFilter, type TargetHit } from "../lib/api";
+import { AI_LIMIT_LABEL, AI_LIMIT_TITLE, AI_PAUSED_LABEL, AI_PAUSED_TITLE, aiPauseChanged, isLimitError, isPausedError, useAIPause } from "../lib/aiPause";
+import { bulkAICheck, bulkAICount, bulkCheckGradeOdds, bulkRefreshOdds, chainAICheck, fetchPriceFreshness, pricesNote, refreshPrices, type AIState, type ChainFilter, type TargetHit } from "../lib/api";
 
 // Bulk actions on the listings a board's filters are showing: pre-grade every
 // unchecked raw copy, run the full AI check on all of them, refresh all, and
@@ -62,7 +62,8 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
     && (!h.grade_odds || (h.grade_odds.status === "failed" && h.grade_odds.copy_id == null))), [hits]);
   const toAI = useMemo(() => hits.filter((h) => {
     const s = aiOf(h)?.state;
-    if (s && s !== "not_checked" && s !== "failed") return false; // paused ones are already requested
+    // paused ones are already requested; ready = pre-graded by Pre-grade → AI, waiting for this click
+    if (s && s !== "not_checked" && s !== "failed" && s !== "ready" && s !== "limited") return false;
     return h.grade_key === "raw" ? h.source === "ebay" && hasPhotos(h) : h.source === "ebay" || h.source === "fanatics";
   }), [hits]);
   const toRefresh = useMemo(() => [...new Set(hits.map((h) => h.grade_odds?.copy_id != null ? h.grade_odds.id : 0).filter(Boolean))], [hits]);
@@ -75,7 +76,7 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
       if (AI_BUSY.includes(aiOf(h)?.state as AIState)) keys.set(keyOf(h), "ai");
       else if (oddsBusy(h) && !keys.has(keyOf(h))) keys.set(keyOf(h), "pregrade");
     }
-    let done = 0, sending = 0, queued = 0, checking = 0, gone = 0, ahead = 0, paused = 0;
+    let done = 0, sending = 0, queued = 0, checking = 0, gone = 0, ahead = 0, paused = 0, ready = 0, limited = 0;
     for (const [k, kind] of keys) {
       const h = byKey.get(k);
       if (!h) { gone++; done++; continue; } // ended or filtered out
@@ -91,12 +92,14 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
       else if (s === "checking") checking++;
       else if (s === "waiting_pregrade") { if (oddsBusy(h) || !h.grade_odds) sending++; else queued++; }
       else if (s === "paused") paused++; // waits for the pre-grader's AI to be resumed
+      else if (s === "ready") ready++; // pre-graded and passed: AI check all sends it
+      else if (s === "limited") limited++; // the daily AI limit stopped it: not retried
       else if (s === "queued") { queued++; ahead = Math.max(ahead, a?.ahead ?? 0); }
       else sending++;
     }
-    return { total: keys.size, done, sending, queued, checking, gone, ahead, paused };
+    return { total: keys.size, done, sending, queued, checking, gone, ahead, paused, ready, limited };
   }, [runs, hits, byKey]);
-  const active = prog.total > 0 && prog.done + prog.paused < prog.total;
+  const active = prog.total > 0 && prog.done + prog.paused + prog.ready + prog.limited < prog.total;
 
   // follow the queue while something's in it; forget runs once they finish
   useEffect(() => {
@@ -128,40 +131,55 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
     } finally { setBusy(""); }
   };
 
+  // count first (N copies, up to N×7 AI jobs, X left today), then send;
+  // the server caps a click at what today's AI budget covers and stops at the
+  // first "AI limit reached"
   const ai = async () => {
-    const n = Math.min(50, toAI.length);
-    if (!window.confirm(`Run the full AI check on ${n} cop${n === 1 ? "y" : "ies"} shown in ${label}${toAI.length > 50 ? ` (the first 50 of ${toAI.length}; 50 a click)` : ""}? Each is a model run on the pre-grader; the rush queue takes about 3 a minute.`)) return;
+    const items = toAI.map((h) => ({ source: h.source, listing_id: h.listing_id }));
     setBusy("ai"); setMsg(null);
     try {
-      const r = await bulkAICheck(toAI.map((h) => ({ source: h.source, listing_id: h.listing_id })));
+      const c = await bulkAICount(items);
+      if (c.would_send === 0) {
+        if (c.budget?.limit_reached) aiPauseChanged();
+        setMsg({ ok: false, text: c.budget?.limit_reached ? `${AI_LIMIT_LABEL}: nothing was sent.` : "AI check: nothing to send (already checked or queued)." });
+        return;
+      }
+      const left = c.left_today != null ? `, ${c.left_today} left today` : "";
+      const capped = c.eligible > c.would_send ? `\n\nOnly the first ${c.would_send} of ${c.eligible} go this click (${c.budget ? "today's AI limit" : `${c.max_per_click} a click`}).` : "";
+      if (!window.confirm(`${c.would_send} cop${c.would_send === 1 ? "y" : "ies"} shown in ${label}: up to ${c.jobs_max} AI jobs (≤${c.jobs_per_copy} each${left}).${capped}\n\nSend ${c.would_send}?`)) return;
+      const r = await bulkAICheck(items);
       addRun("ai", r.results.filter((x) => !x.error).map((x) => `${x.source}|${x.listing_id}`));
       const parts = [`${r.sent} queued`];
       if (r.skipped) parts.push(`${r.skipped} already checked or queued`);
-      if (r.over_limit) parts.push(`${r.over_limit} over the ${r.limit} a click: click again after these`);
-      if (r.failed) parts.push(`${r.failed} couldn't be sent (${[...new Set(r.results.filter((x) => x.error).map((x) => x.error))].slice(0, 2).join("; ")})`);
-      setMsg({ ok: r.failed === 0, text: `AI check: ${parts.join(" · ")}${pricesNote(r.prices)}.` });
+      if (r.ai_limit_reached) parts.push(`${AI_LIMIT_LABEL}: ${r.not_sent ?? 0} not sent`);
+      else if (r.not_sent) parts.push(`${r.not_sent} not sent`);
+      if (r.over_limit) parts.push(`${r.over_limit} over the ${r.limit} this click${r.budget ? " (today's AI limit)" : ""}`);
+      const errs = r.results.filter((x) => x.error && !/not sent|ai limit/i.test(x.error));
+      if (errs.length) parts.push(`${errs.length} couldn't be sent (${[...new Set(errs.map((x) => x.error))].slice(0, 2).join("; ")})`);
+      if (r.ai_limit_reached || r.budget?.limit_reached) aiPauseChanged();
+      setMsg({ ok: errs.length === 0 && !r.ai_limit_reached, text: `AI check: ${parts.join(" · ")}${pricesNote(r.prices)}.` });
       setFreshTick((t) => t + 1);
       onReload();
     } catch (e) {
-      if (isPausedError(e)) aiPauseChanged();
-      setMsg({ ok: false, text: isPausedError(e) ? `${AI_PAUSED_LABEL}: nothing was queued.` : `AI check failed: ${e instanceof Error ? e.message : String(e)}` });
+      if (isPausedError(e) || isLimitError(e)) aiPauseChanged();
+      setMsg({ ok: false, text: isPausedError(e) ? `${AI_PAUSED_LABEL}: nothing was queued.` : isLimitError(e) ? `${AI_LIMIT_LABEL}: nothing was sent.` : `AI check failed: ${e instanceof Error ? e.message : String(e)}` });
     } finally { setBusy(""); }
   };
 
   // pre-grade first, then the AI check on the ones that pass, as each lands
   const toChain = useMemo(() => hits.filter((h) => {
     const s = aiOf(h)?.state;
-    if (s && s !== "not_checked" && s !== "failed" && s !== "skipped") return false;
+    if (s && s !== "not_checked" && s !== "failed" && s !== "skipped" && s !== "limited") return false;
     return h.grade_key === "raw" ? h.source === "ebay" && hasPhotos(h) : h.source === "ebay" || h.source === "fanatics";
   }), [hits]);
   const chain = async () => {
     const what = chainFilter === "all" ? "every one" : chainFilter === "ten_possible" ? "the ones whose centering still allows a 10" : `the ones with PSA 10 odds of ${minP}%+`;
-    if (!window.confirm(`Pre-grade ${toChain.length} cop${toChain.length === 1 ? "y" : "ies"} shown in ${label} (centering, corners, edges), then AI-check ${what} as each result lands, best odds first, up to 50 this run?`)) return;
+    if (!window.confirm(`Pre-grade ${toChain.length} cop${toChain.length === 1 ? "y" : "ies"} shown in ${label} (centering, corners, edges), then mark ${what} "ready for AI check" as each result lands? Slabs (no pre-grade) are AI-queued now, within today's AI limit. The ready ones go to the AI only when you click AI check all.`)) return;
     setBusy("chain"); setMsg(null);
     try {
       const r = await chainAICheck(toChain.map((h) => ({ source: h.source, listing_id: h.listing_id })), chainFilter, chainFilter === "min_p" ? minP / 100 : undefined);
       addRun("ai", r.results.filter((x) => x.step === "waiting_pregrade" || x.step === "rushed").map((x) => `${x.source}|${x.listing_id}`));
-      const parts = [`${r.waiting_pregrade} pre-grading, AI next`];
+      const parts = [`${r.waiting_pregrade} pre-grading, then ready for AI check all`];
       if (r.rushed) parts.push(`${r.rushed} slabs AI-queued now`);
       if (r.skipped) parts.push(`${r.skipped} skipped (already checked, or over the cap)`);
       if (r.failed) parts.push(`${r.failed} couldn't be sent`);
@@ -170,8 +188,8 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
       setFreshTick((t) => t + 1);
       onReload();
     } catch (e) {
-      if (isPausedError(e)) aiPauseChanged();
-      setMsg({ ok: false, text: isPausedError(e) ? `${AI_PAUSED_LABEL}: nothing was started (pre-grade all still works).` : `Pre-grade → AI failed: ${e instanceof Error ? e.message : String(e)}` });
+      if (isPausedError(e) || isLimitError(e)) aiPauseChanged();
+      setMsg({ ok: false, text: isPausedError(e) ? `${AI_PAUSED_LABEL}: nothing was started (pre-grade all still works).` : isLimitError(e) ? `${AI_LIMIT_LABEL}: nothing was started (pre-grade all still works).` : `Pre-grade → AI failed: ${e instanceof Error ? e.message : String(e)}` });
     } finally { setBusy(""); }
   };
 
@@ -189,6 +207,8 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
 
   const btn = "px-2 py-1 rounded border text-xs disabled:opacity-40 disabled:cursor-default";
   const aiOff = !!pause?.all;
+  const aiSpent = !aiOff && !!pause?.budget?.limit_reached;
+  const aiLeft = pause?.budget && !aiSpent ? ` · ${pause.budget.left} AI jobs left today` : "";
   const pct = prog.total ? Math.round((100 * prog.done) / prog.total) : 0;
   return (
     <div className="space-y-1.5 print:hidden">
@@ -198,14 +218,14 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
           title="Send every raw eBay copy shown that hasn't been pre-graded (front and back photos) to the grading predictor">
           {busy === "pregrade" ? "Sending…" : `Pre-grade all (${toPregrade.length})`}
         </button>
-        <button disabled={busy !== "" || toAI.length === 0 || aiOff} onClick={ai} className={`${btn} border-violet-800 text-violet-200 hover:bg-violet-950/60`}
-          title={aiOff ? AI_PAUSED_TITLE : "The pre-grader's full AI check (label, outline, corners & edges) on every copy shown that hasn't had one: raw copies are pre-graded first if needed. 50 a click."}>
-          {aiOff ? `AI check all: ${AI_PAUSED_LABEL}` : busy === "ai" ? "Queuing…" : `AI check all (${toAI.length})`}
+        <button disabled={busy !== "" || toAI.length === 0 || aiOff || aiSpent} onClick={ai} className={`${btn} border-violet-800 text-violet-200 hover:bg-violet-950/60`}
+          title={aiOff ? AI_PAUSED_TITLE : aiSpent ? AI_LIMIT_TITLE : `The pre-grader's full AI check (label, outline, corners & edges) on every copy shown that hasn't had one: raw copies are pre-graded first if needed. Shows the count and AI jobs first; capped by today's AI limit${aiLeft}.`}>
+          {aiOff ? `AI check all: ${AI_PAUSED_LABEL}` : aiSpent ? `AI check all: ${AI_LIMIT_LABEL}` : busy === "ai" ? "Queuing…" : `AI check all (${toAI.length})`}
         </button>
         <span className="inline-flex items-center gap-1">
-          <button disabled={busy !== "" || toChain.length === 0 || aiOff} onClick={chain} className={`${btn} border-fuchsia-800 text-fuchsia-200 hover:bg-fuchsia-950/60`}
-            title={aiOff ? `${AI_PAUSED_TITLE} Pre-grade all still works.` : "The programmatic pre-grade first (centering, corners, edges), then the AI check on the copies that pass, each as soon as its pre-grade lands. Runs on the server: you can close the page."}>
-            {aiOff ? `Pre-grade → AI: ${AI_PAUSED_LABEL}` : busy === "chain" ? "Starting…" : `Pre-grade → AI (${toChain.length})`}
+          <button disabled={busy !== "" || toChain.length === 0 || aiOff || aiSpent} onClick={chain} className={`${btn} border-fuchsia-800 text-fuchsia-200 hover:bg-fuchsia-950/60`}
+            title={aiOff ? `${AI_PAUSED_TITLE} Pre-grade all still works.` : aiSpent ? `${AI_LIMIT_TITLE} Pre-grade all still works.` : "The programmatic pre-grade first (centering, corners, edges); the copies that pass are marked ready for AI check, and AI check all sends them (counted first). Slabs go to the AI now, within today's limit. Runs on the server: you can close the page."}>
+            {aiOff ? `Pre-grade → AI: ${AI_PAUSED_LABEL}` : aiSpent ? `Pre-grade → AI: ${AI_LIMIT_LABEL}` : busy === "chain" ? "Starting…" : `Pre-grade → AI (${toChain.length})`}
           </button>
           <select value={chainFilter} onChange={(e) => setChainFilter(e.target.value as ChainFilter)} title="Which pre-graded copies go on to the AI check"
             className="rounded border border-gray-700 bg-gray-950 px-1 py-0.5 text-[11px] text-gray-200">
@@ -248,6 +268,8 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
             {prog.queued > 0 && <span className="text-amber-300"> · {prog.queued} queued{prog.ahead ? ` (${prog.ahead} ahead in the rush queue)` : ""}</span>}
             {prog.sending > 0 && <span> · {prog.sending} sending</span>}
             {prog.paused > 0 && <span className="text-amber-300/80" title={AI_PAUSED_TITLE}> · {prog.paused} waiting: {AI_PAUSED_LABEL}</span>}
+            {prog.ready > 0 && <span className="text-violet-300" title="Pre-graded and passed the filter: AI check all sends them"> · {prog.ready} ready for AI check</span>}
+            {prog.limited > 0 && <span className="text-amber-300/80" title={AI_LIMIT_TITLE}> · {prog.limited} stopped: {AI_LIMIT_LABEL}</span>}
             {prog.gone > 0 && <span className="text-gray-500"> · {prog.gone} no longer shown</span>}
             {active ? <span className="text-gray-500"> · updates every 20s</span>
               : <button onClick={() => { setRuns([]); saveRuns([]); }} className="ml-2 text-gray-500 hover:text-gray-300">dismiss</button>}
