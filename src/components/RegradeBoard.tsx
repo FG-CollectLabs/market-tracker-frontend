@@ -1,4 +1,5 @@
 import { AutoMore, CheckAll } from "./BoardTools";
+import { OutlineFilter, OutlineScope, outlineMatches, type OutlineFilterValue } from "./OutlineCheck";
 import { useOddsReload } from "../lib/useOddsReload";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -90,6 +91,7 @@ export default function RegradeBoard({ seller, setSeller, market, lang = "en" }:
   const [sort, setSort] = useState<Sort>("best_ev");
   const [shown, setShown] = useState(PAGE);
   const [rep, setRep] = useState<RegradeReport | null>(null);
+  const [outlineF, setOutlineF] = useState<OutlineFilterValue>("");
   const oddsReload = useOddsReload(); // ↻ on an odds badge: refetch so odds and EV recompute
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -126,13 +128,13 @@ export default function RegradeBoard({ seller, setSeller, market, lang = "en" }:
   }, [rep, seller, grader, kind, ending, view, centerF, measuredOnly, bandsV]); // eslint-disable-line react-hooks/exhaustive-deps
   const showCounts = useMemo(() => countShows(base, reviewOf), [base, rv]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => {
-    const out = base.filter((l) => show === "all" || showOf(reviewOf(l)) === show);
+    const out = base.filter((l) => (show === "all" || showOf(reviewOf(l)) === show) && outlineMatches(l.grade_odds ?? undefined, outlineF));
     const val = (l: RegradeListing) => sort === "best_ev" ? l.best?.ev_cents : sort === "roi" ? l.best?.roi
       : sort === "discount" ? (l.vs_hold == null ? undefined : -l.vs_hold)
       : sort === "under_cost" ? l.under_cost_to_make_cents
       : sort === "later" ? l.later?.ev_cents : undefined;
     return sort === "ending" ? out : [...out].sort((a, b) => (val(b) ?? -Infinity) - (val(a) ?? -Infinity));
-  }, [base, show, rv, sort]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [base, show, rv, sort, outlineF]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => setShown(PAGE), [seller, grader, kind, ending, view, centerF, sort, show]);
   // each view's natural order
   useEffect(() => { setSort(view === "value" ? "under_cost" : view === "later" ? "later" : "best_ev"); }, [view]);
@@ -225,6 +227,8 @@ export default function RegradeBoard({ seller, setSeller, market, lang = "en" }:
             {!cc && <ShowFilter show={show} setShow={setShow} counts={showCounts} />}
             <span className="text-gray-500 tabular-nums">{rows.length} slabs</span>
             <CheckAll source={cc ? "cc" : "ebay"} listingIds={rows.filter((l) => (!l.grade_odds || l.grade_odds.status === "failed") && ["psa", "cgc", "bgs"].includes(l.grader) && (l.image_count == null || l.image_count >= 2)).map((l) => l.listing_id)} />
+            <OutlineFilter value={outlineF} onChange={setOutlineF} />
+            <OutlineScope label="Graded board" listings={rows.filter((l) => l.grade_odds).map((l) => ({ source: cc ? "cc" : "ebay", listing_id: l.listing_id }))} />
           </div>
 
           {rows.length === 0 ? <p className="text-sm text-gray-500">Nothing matches right now.</p> : (
