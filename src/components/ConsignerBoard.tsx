@@ -1,4 +1,4 @@
-import { AutoMore, CheckAll, ChainCheck } from "./BoardTools";
+import { AIReady, AutoMore, CheckAll, ChainCheck } from "./BoardTools";
 import { OutlineFilter, OutlineScope, outlineMatches, type OutlineFilterValue } from "./OutlineCheck";
 import { useOddsRefreshing } from "../lib/useOddsReload";
 import { Fragment, useEffect, useMemo, useState } from "react";
@@ -129,7 +129,7 @@ export default function ConsignerBoard({ seller, setSeller }: { seller: string; 
       g.total++;
       const ai = l.grade_odds?.ai?.state;
       const oddsDone = l.grade_odds && !["pending", "measuring"].includes(l.grade_odds.status);
-      const aiDone = ai && !["not_checked", "failed"].includes(ai);
+      const aiDone = ai && !["not_checked", "failed", "ready", "limited"].includes(ai);
       if (!oddsDone || !aiDone) g.behind.push(l);
       by.set(l.seller, g);
     }
@@ -224,7 +224,8 @@ export default function ConsignerBoard({ seller, setSeller }: { seller: string; 
             <ColumnPicker cols={cols} />
             <CheckAll listingIds={rows.filter((l) => !l.grade_odds && (l.image_count == null || l.image_count >= 2)).map((l) => l.listing_id)} />
             <ChainCheck listingIds={rows.filter((l) => (l.image_count == null || l.image_count >= 2)
-              && (!l.grade_odds?.ai || ["not_checked", "failed", "skipped"].includes(l.grade_odds.ai.state))).map((l) => l.listing_id)} />
+              && (!l.grade_odds?.ai || ["not_checked", "failed", "skipped", "limited"].includes(l.grade_odds.ai.state))).map((l) => l.listing_id)} />
+            <AIReady listingIds={rows.filter((l) => l.grade_odds?.ai?.state === "ready").map((l) => l.listing_id)} />
             <OutlineFilter value={outlineF} onChange={setOutlineF} />
             <OutlineScope label="Consigner board" listings={rows.filter((l) => l.grade_odds).map((l) => ({ source: "ebay", listing_id: l.listing_id }))} />
           </div>
@@ -232,7 +233,7 @@ export default function ConsignerBoard({ seller, setSeller }: { seller: string; 
           {expedite.length > 0 && (
             <div className="rounded-lg border border-fuchsia-900/50 bg-gray-900 p-3 space-y-1.5">
               <div className="text-xs text-gray-300"><span className="font-medium text-fuchsia-200">Ending today or tomorrow</span>
-                <span className="text-gray-500"> · auctions still waiting on their pre-grade or AI check, by consigner: expedite runs the pre-grade now and the AI check right after (if centering allows a 10; up to 50 AI a click)</span></div>
+                <span className="text-gray-500"> · auctions still waiting on their pre-grade or AI check, by consigner: expedite runs the pre-grade now (the ones that pass are marked ready); AI sends the ready ones, counted first</span></div>
               <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
                 {expedite.map((g) => (
                   <div key={g.seller} className="flex items-center gap-2">
@@ -240,7 +241,10 @@ export default function ConsignerBoard({ seller, setSeller }: { seller: string; 
                     <span className="text-gray-500 tabular-nums">{g.total - g.behind.length}/{g.total} done</span>
                     <ScanEnding compact seller={g.seller} onDone={() => setScanned((n) => n + 1)} />
                     {g.behind.length > 0
-                      ? <ChainCheck compact label="Expedite" listingIds={g.behind.map((l) => l.listing_id)} />
+                      ? <>
+                          <ChainCheck compact label="Expedite" listingIds={g.behind.filter((l) => l.grade_odds?.ai?.state !== "ready").map((l) => l.listing_id)} />
+                          <AIReady label="AI" listingIds={g.behind.filter((l) => l.grade_odds?.ai?.state === "ready").map((l) => l.listing_id)} />
+                        </>
                       : <span className="text-emerald-400">✓</span>}
                   </div>
                 ))}

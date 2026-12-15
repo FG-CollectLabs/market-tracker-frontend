@@ -6,6 +6,14 @@ import { fetchAIPause, type AIPause } from "./api";
 export const AI_PAUSED_LABEL = "AI paused on the pre-grader";
 export const AI_PAUSED_TITLE = "The pre-grader's AI jobs are paused (its Settings › AI jobs): nothing would run until they're resumed. Outlines, certs and engine readings already there still show.";
 
+export const AI_LIMIT_LABEL = "AI limit reached";
+export const AI_LIMIT_TITLE = "Today's AI jobs on the pre-grader are used up (its daily Claude cap). Nothing more is sent until tomorrow; the programmatic pre-grade and the readings already there still show.";
+// "N left today" from the pre-grader's budget, or "" when it didn't say
+export function budgetNote(b?: AIPause["budget"]): string {
+  if (!b) return "";
+  return `${b.left} of ${b.daily_cap} AI jobs left today`;
+}
+
 let cached: { at: number; v: AIPause | null; p?: Promise<AIPause | null> } = { at: 0, v: null };
 const subs = new Set<(v: AIPause | null) => void>();
 
@@ -28,6 +36,12 @@ export function aiPauseChanged() { void load(true); }
 export function isPausedError(e: unknown): boolean {
   const m = e instanceof Error ? e.message : String(e);
   return /^409:.*\bpaused\b/i.test(m);
+}
+
+// an AI request answered 429 ai_limit: re-read the budget now
+export function isLimitError(e: unknown): boolean {
+  const m = e instanceof Error ? e.message : String(e);
+  return /^429:.*ai.?limit/i.test(m);
 }
 
 export function useAIPause(): AIPause | null {

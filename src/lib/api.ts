@@ -1729,26 +1729,41 @@ export interface GradeOdds {
 
 // ---- Full AI check (pre-grader) -------------------------------------------------
 
-export type AIState = "not_checked" | "waiting_pregrade" | "sending" | "queued" | "paused" | "checking" | "clean" | "issues" | "removed" | "failed" | "partial" | "skipped";
+export type AIState = "not_checked" | "waiting_pregrade" | "sending" | "queued" | "paused" | "checking" | "clean" | "issues" | "removed" | "failed" | "partial" | "skipped" | "ready" | "limited";
 export interface AIStatus {
   state: AIState; copy_id?: number; feed_id?: string; kind?: "graded" | "raw"; validated: boolean; clean: boolean;
   issues?: string[]; removed?: string; ahead?: number; error?: string; review_url?: string;
   checks?: Record<string, { applies: boolean; done: boolean; at?: string; ok?: boolean; detail?: unknown; paused?: boolean }>;
   checked_at?: string; updated_at: string;
   paused?: string[]; // checks the pre-grader's AI won't run now
+  limited?: string[]; // checks held back by the pre-grader's daily AI limit
 }
 // The pre-grader's AI pause (Settings › AI jobs): all = a full AI check runs nothing.
-export interface AIPause { all: boolean; paused: string[]; checked_at: string; error?: string }
+// budget: the pre-grader's daily Claude job cap (left = jobs left today).
+export interface AIBudget { claude_jobs_today: number; daily_cap: number; left: number; limit_reached: boolean; jobs_per_copy: number }
+export interface AIPause { all: boolean; paused: string[]; checked_at: string; error?: string; budget?: AIBudget | null }
 export function fetchAIPause(refresh = false): Promise<AIPause> {
   return adminFetch(`/v1/admin/ai-pause${refresh ? "?refresh=1" : ""}`);
 }
 export function requestAICheck(body: { copy_id?: number; feed_id?: string; source?: string; listing_id?: string }): Promise<{ ai: AIStatus }> {
   return adminFetch(`/v1/admin/ai-check`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
-// Full AI check on what a board shows: up to 50 a click; checked / queued
-// copies are skipped unless force.
-export function bulkAICheck(items: { source: string; listing_id: string }[], force = false): Promise<{ sent: number; failed: number; skipped: number; over_limit: number; limit: number; prices?: PriceRefreshQueued; results: { source: string; listing_id: string; state?: AIState; error?: string }[] }> {
+// Full AI check on what a board shows: capped by the pre-grader's daily AI
+// limit (floor(left / jobs_per_copy) a click); checked / queued copies are
+// skipped unless force. Stops at the first "AI limit reached" (the rest come
+// back not_sent).
+export interface BulkAIResult {
+  sent: number; failed: number; skipped: number; over_limit: number; limit: number; not_sent?: number; ai_limit_reached?: boolean;
+  budget?: AIBudget | null; prices?: PriceRefreshQueued;
+  results: { source: string; listing_id: string; state?: AIState; error?: string }[];
+}
+export function bulkAICheck(items: { source: string; listing_id: string }[], force = false): Promise<BulkAIResult> {
   return adminFetch(`/v1/admin/ai-check/bulk`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items, force }) });
+}
+// The count before a bulk AI check: nothing is sent.
+export interface BulkAICount { eligible: number; would_send: number; skipped: number; jobs_per_copy: number; jobs_max: number; max_per_click: number; budget?: AIBudget | null; left_today?: number | null }
+export function bulkAICount(items: { source: string; listing_id: string }[], force = false): Promise<BulkAICount> {
+  return adminFetch(`/v1/admin/ai-check/bulk`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items, force, dry_run: true }) });
 }
 // Pre-grade, then AI check: raw copies get the programmatic pre-grade first,
 // then the AI check as each result lands (if it passes the filter; 50 AI a run).
