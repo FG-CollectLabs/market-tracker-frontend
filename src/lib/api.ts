@@ -1394,6 +1394,8 @@ export interface Automation {
   tiers: TierRules;
   kinds: Record<string, KindConfig>;
   agents: { mode: "primary_first" | "balanced" };
+  // app-wide AI: suspend switch + most Claude jobs a UTC day (default 40; open-weight not counted)
+  ai?: { suspended: boolean; daily_cap: number };
   updated_at?: string;
   updated_by?: string;
 }
@@ -1423,6 +1425,7 @@ export interface AutomationStatus {
   queue: Record<string, number>;
   workers: { name: string; last_seen: string; online: boolean; info: Record<string, unknown> }[];
   recent: Job[];
+  ai_today?: { claude_jobs: number; cap: number; suspended: boolean };
 }
 
 export interface SettingChange {

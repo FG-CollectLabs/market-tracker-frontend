@@ -20,14 +20,16 @@ const AGENT_INFO: Record<string, { label: string; hint: string }> = {
   agent_data_triage: { label: "Data triage", hint: "Explains unmatched owned cards and PriceCharting prices our sales overruled, with the exact fix." },
 };
 // The worker pool's model aliases (it runs the current version of each).
-// Cheapest that's good enough: Haiku for triage and vetting.
+// Sonnet at most (the pool refuses Opus for app jobs). Cheapest that's good
+// enough: Haiku for triage and vetting; open-weight for simple text jobs
+// (not counted against the Claude cap, can't read images).
 const MODELS = [
+  { id: "open-weight", label: "Open-weight" },
   { id: "haiku", label: "Haiku" },
   { id: "sonnet", label: "Sonnet" },
-  { id: "opus", label: "Opus" },
 ];
 // Older saved settings hold full model ids: show them as their alias.
-const modelAlias = (m?: string) => (m ? (m.match(/haiku|sonnet|opus/)?.[0] ?? m) : "haiku");
+const modelAlias = (m?: string) => (m ? (m.match(/haiku|sonnet|open-weight/)?.[0] ?? m) : "haiku");
 const VERDICT_CLS: Record<string, string> = {
   ok: "text-green-400", flag: "text-amber-300", fix: "text-amber-300", info: "text-sky-300",
 };
@@ -98,6 +100,8 @@ export default function AutomationPage() {
   const dirty = JSON.stringify(a) !== JSON.stringify(st.settings);
   const online = st.workers.filter((w) => w.online && w.info?.type !== "agent");
   const agents = st.workers.filter((w) => w.info?.type === "agent");
+  const aiFull = !!st.ai_today && st.ai_today.claude_jobs >= st.ai_today.cap;
+  const aiOff = !!a.ai?.suspended || aiFull;
   const save = async () => {
     setBusy(true);
     setError(null);
@@ -215,10 +219,7 @@ export default function AutomationPage() {
             return (
               <div key={k} className="py-3 grid gap-2 md:grid-cols-[16rem_1fr] items-start">
                 <div>
-                  <label className="flex items-center gap-2 text-sm text-gray-100">
-                    <input type="checkbox" className="accent-indigo-500" checked={c.enabled} onChange={(e) => setKind(k, { enabled: e.target.checked })} />
-                    {info.label}
-                  </label>
+                  <span className="text-sm text-gray-100">{info.label}</span>
                   <p className="text-xs text-gray-500 mt-0.5">{info.hint}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-400">
@@ -312,6 +313,22 @@ export default function AutomationPage() {
             );
           })}
         </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded border border-gray-800 bg-gray-950 px-3 py-2 text-xs text-gray-300">
+          <span className="font-medium text-gray-100">AI</span>
+          <span title="AI runs only when you ask: Run now here, Run analysis on Timing tabs, AI review on a watchlist audit, art tags. Nothing is scheduled.">
+            on demand only · {st.ai_today ? <span className={aiFull ? "text-amber-300" : ""}>{st.ai_today.claude_jobs} of {st.ai_today.cap} Claude jobs today{aiFull ? " · AI limit reached" : ""}</span> : "…"}
+          </span>
+          <label className="flex items-center gap-1.5" title="Stops queueing and claiming every AI job (also the worker pool's own limits apply)">
+            <input type="checkbox" className="accent-amber-500" checked={!!a.ai?.suspended}
+              onChange={(e) => setA({ ...a, ai: { daily_cap: a.ai?.daily_cap ?? 40, suspended: e.target.checked } })} />
+            Suspend AI jobs
+          </label>
+          <label className="flex items-center gap-1" title="Most Claude jobs a UTC day across every AI feature (open-weight not counted). The pool allows 40.">
+            daily Claude cap
+            <input type="number" min={1} max={500} value={a.ai?.daily_cap ?? 40} className={`${inputCls} w-14`}
+              onChange={(e) => setA({ ...a, ai: { suspended: !!a.ai?.suspended, daily_cap: Math.max(1, Number(e.target.value) || 40) } })} />
+          </label>
+        </div>
         <div className="divide-y divide-gray-800">
           {Object.entries(AGENT_INFO).map(([k, info]) => {
             const c = a.kinds[k];
@@ -340,13 +357,11 @@ export default function AutomationPage() {
                   <label className="flex items-center gap-1">up to
                     <input type="number" min={1} max={200} value={c.max_items ?? 10} className={`${inputCls} w-14`}
                       onChange={(e) => setKind(k, { max_items: Number(e.target.value) || 1 })} /> items</label>
-                  <label className="flex items-center gap-1">daily at
-                    <input type="number" min={0} max={23} value={c.daily_hour_utc ?? 0} className={`${inputCls} w-14`}
-                      onChange={(e) => setKind(k, { daily_hour_utc: Number(e.target.value) || 0 })} />:00 UTC</label>
-                  <label className="flex items-center gap-1" title="Most jobs of this kind a UTC day, scheduled and manual together; 0 = the default cap">cap
+                  <label className="flex items-center gap-1" title="Most jobs of this kind a UTC day; 0 = the default cap. The app-wide Claude cap applies too.">cap
                     <input type="number" min={0} max={500} value={c.daily_cap ?? 0} className={`${inputCls} w-14`}
                       onChange={(e) => setKind(k, { daily_cap: Math.max(0, Number(e.target.value) || 0) })} />/day</label>
-                  {session && <button onClick={() => run({ kind: k })} className="text-indigo-300 hover:text-indigo-200">Run now</button>}
+                  {session && <button disabled={aiOff} onClick={() => run({ kind: k })} className="text-indigo-300 hover:text-indigo-200 disabled:opacity-40"
+                    title={aiOff ? (a.ai?.suspended ? "AI jobs are suspended" : "AI limit reached for today") : "Queue one job now (AI runs only when you ask)"}>Run now</button>}
                 </div>
               </div>
             );
