@@ -2,20 +2,23 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { announceOddsRefreshed } from "../lib/useOddsReload";
 import { AI_PAUSED_LABEL, useAIPause } from "../lib/aiPause";
 import {
-  adjustOutline, fetchOutlineGeometry, fetchOutlineQueue, outlineImageURL, outlineRunDone, validateOutline,
+  adjustOutline, fetchOutlineGeometry, fetchOutlineQueue, outlineImageURL, outlinePhotoURL, outlineRunDone, validateOutline,
   type GradeOdds,
-  type OutlineGeometry, type OutlineInnerLines, type OutlineItem, type OutlineOrder, type OutlineRefusal,
+  type OutlineGeometry, type OutlineItem, type OutlineOrder, type OutlineRefusal,
   type OutlineScopeKey, type OutlineSide, type OutlineSideName,
 } from "../lib/api";
 
 // Outline check: confirm the pre-grader's lines on watchlist listing scans
 // (magenta = the card's cut, cyan = the inner border) without opening the
-// pre-grader. One at a time (keyboard: Enter, A, F, S, + / −, M) or a grid of
-// the scans whose lines the AI outline check already passed. Confirming goes
-// through the pre-grader's own validate; a side changed in its editor comes
-// back into the queue as a new outline.
+// pre-grader. One at a time (keyboard: Enter, R, P, F, S, + / −, M) or a grid
+// of the scans whose lines passed the pre-grader's programmatic checks (or
+// the AI's). The lines are draggable in place (corners and edges of both);
+// a moved side is saved as a person's outline, an untouched one validated
+// (forced past the pre-grader's AI gate: a person looked). A side changed in
+// the pre-grader's editor comes back into the queue as a new outline.
 
 const HELP = "Magenta is the card's cut, cyan the inner border. Backdrop inside the magenta line, or card outside it: the cut is off.";
+const DRAG_HELP = "Hover a picture to drag the corners and edges of either line; “full photo” starts again on the whole listing photo when the crop is too far off.";
 
 // ---- view settings (saved) ----
 
@@ -83,22 +86,27 @@ function ViewControls({ v, sizes = true, grid = false }: { v: ReturnType<typeof 
 // the preview's aspect: (63 + 8) mm wide, (88 + 8) mm tall
 const PREVIEW_ASPECT = 71 / 96;
 
-export function OutlinePicture({ id, side, measurementId, height, zoom, children }: {
-  id: number; side: OutlineSideName; measurementId: number; height: number; zoom: Zoom;
-  children?: (imgH: number) => ReactNode;
+// photo: the whole listing photo instead of the pre-grader's crop around the
+// current outline (its aspect is the photo's own)
+export function OutlinePicture({ id, side, measurementId, height, zoom, photo = false, children }: {
+  id: number; side: OutlineSideName; measurementId: number; height: number; zoom: Zoom; photo?: boolean;
+  children?: (imgH: number, nat: { w: number; h: number }) => ReactNode;
 }) {
   const [src, setSrc] = useState<string>("");
+  const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
   const [err, setErr] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const pan = useRef<{ x: number; y: number; l: number; t: number } | null>(null);
   useEffect(() => {
     let live = true;
-    setSrc(""); setErr("");
-    outlineImageURL(id, side, measurementId).then((u) => live && setSrc(u)).catch((e) => live && setErr(String(e)));
+    setSrc(""); setErr(""); setNat(null);
+    (photo ? outlinePhotoURL(id, side) : outlineImageURL(id, side, measurementId))
+      .then((u) => live && setSrc(u)).catch((e) => live && setErr(String(e)));
     return () => { live = false; };
-  }, [id, side, measurementId]);
+  }, [id, side, measurementId, photo]);
+  const aspect = photo && nat ? nat.w / nat.h : PREVIEW_ASPECT;
   const imgH = height * zoom;
-  const w = Math.round(height * PREVIEW_ASPECT);
+  const w = Math.round(height * aspect);
   // a new zoom keeps the middle of what was in view
   const prevZoom = useRef(zoom);
   useLayoutEffect(() => {
@@ -128,163 +136,272 @@ export function OutlinePicture({ id, side, measurementId, height, zoom, children
       }}
       onPointerUp={() => { pan.current = null; }}
       onClick={(e) => zoom > 1 && e.stopPropagation()}>
-      <div className="relative" style={{ height: imgH, width: Math.round(imgH * PREVIEW_ASPECT) }}>
-        <img src={src} alt={`${side} outline`} style={{ height: imgH }} className="block max-w-none select-none" draggable={false} />
-        {children?.(imgH)}
+      <div className="relative" style={{ height: imgH, width: Math.round(imgH * aspect) }}>
+        <img src={src} alt={`${side} ${photo ? "photo" : "outline"}`} style={{ height: imgH }} className="block max-w-none select-none" draggable={false}
+          onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
+        {nat && children?.(imgH, nat)}
       </div>
     </div>
   );
 }
 
-// ---- the quick fix: drag the cut's corners / edges and the inner lines ----
+// ---- the lines, draggable: the cut's and the inner border's corners and edges ----
 
 type Pt = [number, number];
-type Draft = { cut: Pt[]; inner: OutlineInnerLines; innerMoved: boolean };
-type Grab = { kind: "corner"; i: number } | { kind: "edge"; e: number } | { kind: "inner"; k: keyof OutlineInnerLines };
+type Quad = [Pt, Pt, Pt, Pt]; // TL TR BR BL
+type Frame = "preview" | "photo"; // the preview's card mm | the whole photo's px
+type Draft = { cut: Quad; inner: Quad };
+type Grab = { q: "cut" | "inner"; kind: "corner" | "edge"; i: number };
 
-function draftFrom(g: OutlineGeometry): Draft {
+const quadOf = (ps: [number, number][]) => ps.slice(0, 4).map((p) => [p[0], p[1]] as Pt) as Quad;
+
+function baseDraft(g: OutlineGeometry, frame: Frame): Draft {
+  if (frame === "photo") return { cut: quadOf(g.outer_quad_px), inner: quadOf(g.inner_quad_px) };
   const W = g.card_w_mm, H = g.card_h_mm;
-  const i = g.inner_mm ?? { left: 3, right: 3, top: 3, bottom: 3 };
+  const i = g.inner_mm ?? { left: 3, right: 3, top: 3, bottom: 3 }; // not measured: a guess to drag into place
   return {
     cut: [[0, 0], [W, 0], [W, H], [0, H]],
-    inner: { left: i.left, right: W - i.right, top: i.top, bottom: H - i.bottom },
-    innerMoved: !g.inner_mm, // no inner measured: the lines are a guess to drag into place
+    inner: [[i.left, i.top], [W - i.right, i.top], [W - i.right, H - i.bottom], [i.left, H - i.bottom]],
   };
 }
 
-// centering from the draft, as the grader reads it (left share / top share)
+const sameQuad = (a: Quad, b: Quad, tol: number) => a.every((p, i) => Math.abs(p[0] - b[i][0]) <= tol && Math.abs(p[1] - b[i][1]) <= tol);
+
+// the projective map taking src[i] to dst[i]
+function homography(src: Quad, dst: Quad): number[] {
+  const A: number[][] = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = src[i], [u, v] = dst[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u], [0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+  }
+  for (let c = 0; c < 8; c++) {
+    let p = c;
+    for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]];
+    for (let r = 0; r < 8; r++) {
+      if (r === c || A[c][c] === 0) continue;
+      const f = A[r][c] / A[c][c];
+      for (let k = c; k < 9; k++) A[r][k] -= f * A[c][k];
+    }
+  }
+  return [...A.map((row, i) => row[8] / row[i]), 1];
+}
+const mapH = (h: number[], x: number, y: number): Pt => {
+  const w = h[6] * x + h[7] * y + h[8];
+  return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w];
+};
+const CARD: Quad = [[0, 0], [63, 0], [63, 88], [0, 88]];
+
+// centering from the draft, as the grader reads it (left share / top share),
+// the inner corners taken into the card's frame
 function draftCentering(d: Draft) {
-  const [tl, tr, br, bl] = d.cut;
-  const l = d.inner.left - (tl[0] + bl[0]) / 2, r = (tr[0] + br[0]) / 2 - d.inner.right;
-  const t = d.inner.top - (tl[1] + tr[1]) / 2, b = (bl[1] + br[1]) / 2 - d.inner.bottom;
+  const h = homography(d.cut, CARD);
+  const m = d.inner.map(([x, y]) => mapH(h, x, y));
+  const l = (m[0][0] + m[3][0]) / 2, r = 63 - (m[1][0] + m[2][0]) / 2;
+  const t = (m[0][1] + m[1][1]) / 2, b = 88 - (m[3][1] + m[2][1]) / 2;
   return { lr: (100 * l) / (l + r), tb: (100 * t) / (t + b), ok: l > 0 && r > 0 && t > 0 && b > 0 };
 }
 
-// edges: top = corners 0,1 · right = 1,2 · bottom = 2,3 · left = 3,0
-const EDGES: [number, number, "x" | "y"][] = [[0, 1, "y"], [1, 2, "x"], [2, 3, "y"], [3, 0, "x"]];
-
-function OutlineEditor({ g, imgH, draft, setDraft }: { g: OutlineGeometry; imgH: number; draft: Draft; setDraft: (d: Draft) => void }) {
-  const ppmm = imgH / (g.card_h_mm + 2 * g.margin_mm);
-  const px = (mm: number) => (mm + g.margin_mm) * ppmm;
+// k, off: frame → picture px = (v + off) · k
+function LineEditor({ draft, setDraft, k, off, edited, photo }: {
+  draft: Draft; setDraft: (d: Draft) => void; k: number; off: number; edited: boolean; photo: boolean;
+}) {
   const drag = useRef<{ grab: Grab; x: number; y: number; d: Draft } | null>(null);
+  const dragged = useRef(false);
+  const [hover, setHover] = useState(false);
+  const [held, setHeld] = useState(false);
   const svg = useRef<SVGSVGElement>(null);
-  const mmAt = (e: React.PointerEvent) => {
+  const at = (e: React.PointerEvent): Pt => {
     const r = svg.current!.getBoundingClientRect();
-    return [(e.clientX - r.left) / ppmm - g.margin_mm, (e.clientY - r.top) / ppmm - g.margin_mm] as Pt;
+    return [(e.clientX - r.left) / k - off, (e.clientY - r.top) / k - off];
   };
   const start = (grab: Grab) => (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
     e.stopPropagation(); e.preventDefault();
-    const [x, y] = mmAt(e);
+    const [x, y] = at(e);
     drag.current = { grab, x, y, d: draft };
+    dragged.current = false;
+    setHeld(true);
     svg.current!.setPointerCapture(e.pointerId);
   };
   const move = (e: React.PointerEvent) => {
     const s = drag.current;
     if (!s) return;
-    const [x, y] = mmAt(e);
+    const [x, y] = at(e);
     const dx = x - s.x, dy = y - s.y;
-    const cut = s.d.cut.map((p) => [...p] as Pt);
-    const inner = { ...s.d.inner };
-    let innerMoved = s.d.innerMoved;
+    if (Math.abs(dx) + Math.abs(dy) > 0) dragged.current = true;
+    const q = s.d[s.grab.q].map((p) => [...p] as Pt) as Quad;
+    const i = s.grab.i;
     if (s.grab.kind === "corner") {
-      cut[s.grab.i] = [s.d.cut[s.grab.i][0] + dx, s.d.cut[s.grab.i][1] + dy];
-    } else if (s.grab.kind === "edge") {
-      const [a, b, axis] = EDGES[s.grab.e];
-      for (const i of [a, b]) cut[i] = axis === "x" ? [s.d.cut[i][0] + dx, s.d.cut[i][1]] : [s.d.cut[i][0], s.d.cut[i][1] + dy];
-    } else {
-      const k = s.grab.k;
-      inner[k] = s.d.inner[k] + (k === "left" || k === "right" ? dx : dy);
-      innerMoved = true;
+      q[i] = [s.d[s.grab.q][i][0] + dx, s.d[s.grab.q][i][1] + dy];
+    } else { // an edge moves square to itself
+      const a = s.d[s.grab.q][i], b = s.d[s.grab.q][(i + 1) % 4];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
+      const t = dx * nx + dy * ny;
+      for (const j of [i, (i + 1) % 4]) q[j] = [s.d[s.grab.q][j][0] + t * nx, s.d[s.grab.q][j][1] + t * ny];
     }
-    setDraft({ cut, inner, innerMoved });
+    setDraft({ ...s.d, [s.grab.q]: q });
   };
-  const end = () => { drag.current = null; };
-  const P = draft.cut.map(([x, y]) => [px(x), px(y)] as Pt);
-  const ix0 = px(draft.inner.left), ix1 = px(draft.inner.right), iy0 = px(draft.inner.top), iy1 = px(draft.inner.bottom);
-  const R = 7;
-  const handle = (key: string, cx: number, cy: number, grab: Grab, color: string, cursor: string) => (
-    <circle key={key} data-handle="1" cx={cx} cy={cy} r={R} fill={color} fillOpacity={0.35} stroke={color} strokeWidth={2}
-      style={{ cursor }} onPointerDown={start(grab)} />
-  );
+  const end = () => { drag.current = null; setHeld(false); };
+  const P = (q: Quad) => q.map(([x, y]) => [(x + off) * k, (y + off) * k] as Pt);
+  const cut = P(draft.cut), inner = P(draft.inner);
+  // the cropped preview draws the measured lines itself: the draft's lines
+  // show (dashed) once moved; on the whole photo they're the only lines
+  const cutColor = photo ? "#e879f9" : "#facc15", innerColor = photo ? "#22d3ee" : "#a3e635";
+  const R = 6;
+  const handles = (q: Pt[], which: "cut" | "inner", color: string) => [
+    ...q.map((p, i) => (
+      <circle key={`${which}c${i}`} data-handle="1" cx={p[0]} cy={p[1]} r={R} fill={color} fillOpacity={0.15} stroke={color} strokeWidth={1.5}
+        style={{ cursor: "move" }} onPointerDown={start({ q: which, kind: "corner", i })} />
+    )),
+    ...q.map((p, i) => {
+      const n = q[(i + 1) % 4];
+      return (
+        <rect key={`${which}e${i}`} data-handle="1" x={(p[0] + n[0]) / 2 - R / 1.5} y={(p[1] + n[1]) / 2 - R / 1.5} width={R * 1.33} height={R * 1.33}
+          fill={color} fillOpacity={0.15} stroke={color} strokeWidth={1.5} style={{ cursor: i % 2 ? "ew-resize" : "ns-resize" }}
+          onPointerDown={start({ q: which, kind: "edge", i })} />
+      );
+    }),
+  ];
+  const lines = photo || edited;
   return (
-    <svg ref={svg} className="absolute inset-0" width="100%" height="100%" onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
-      <rect x={ix0} y={iy0} width={Math.max(0, ix1 - ix0)} height={Math.max(0, iy1 - iy0)} fill="none" stroke="#a3e635" strokeWidth={1.5} strokeDasharray="6 4" />
-      <polygon points={P.map((p) => p.join(",")).join(" ")} fill="none" stroke="#facc15" strokeWidth={1.5} strokeDasharray="6 4" />
-      {EDGES.map(([a, b, axis], e) => handle(`e${e}`, (P[a][0] + P[b][0]) / 2, (P[a][1] + P[b][1]) / 2, { kind: "edge", e }, "#facc15", axis === "x" ? "ew-resize" : "ns-resize"))}
-      {P.map((p, i) => handle(`c${i}`, p[0], p[1], { kind: "corner", i }, "#facc15", "move"))}
-      {handle("il", ix0, (iy0 + iy1) / 2, { kind: "inner", k: "left" }, "#a3e635", "ew-resize")}
-      {handle("ir", ix1, (iy0 + iy1) / 2, { kind: "inner", k: "right" }, "#a3e635", "ew-resize")}
-      {handle("it", (ix0 + ix1) / 2, iy0, { kind: "inner", k: "top" }, "#a3e635", "ns-resize")}
-      {handle("ib", (ix0 + ix1) / 2, iy1, { kind: "inner", k: "bottom" }, "#a3e635", "ns-resize")}
+    <svg ref={svg} className="absolute inset-0" width="100%" height="100%"
+      onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}
+      onPointerMove={move} onPointerUp={end} onPointerCancel={end}
+      onClick={(e) => { if (dragged.current) { e.stopPropagation(); dragged.current = false; } }}>
+      {lines && <polygon points={inner.map((p) => p.join(",")).join(" ")} fill="none" stroke={innerColor} strokeWidth={1.5} strokeDasharray={photo ? undefined : "6 4"} />}
+      {lines && <polygon points={cut.map((p) => p.join(",")).join(" ")} fill="none" stroke={cutColor} strokeWidth={1.5} strokeDasharray={photo ? undefined : "6 4"} />}
+      {(hover || held) && handles(inner, "inner", innerColor)}
+      {(hover || held) && handles(cut, "cut", cutColor)}
     </svg>
   );
 }
 
-const ADJUST_HELP = "Drag the yellow corners or edge dots onto the card's real cut, and the green dots onto the inner border. Enter saves, Esc cancels, R resets.";
+// ---- per side: its geometry, draft and saving ----
 
-// one side being adjusted: its geometry, the draft, saving
-function useAdjust(onSaved: (id: number, side: OutlineSideName) => void) {
-  const [ed, setEd] = useState<{ id: number; side: OutlineSideName; g: OutlineGeometry | null; draft: Draft | null; err: string; busy: boolean } | null>(null);
-  const open = useCallback(async (id: number, side: OutlineSideName) => {
-    setEd({ id, side, g: null, draft: null, err: "", busy: false });
-    try {
-      const g = await fetchOutlineGeometry(id, side);
-      setEd((e) => e && e.id === id && e.side === side ? { ...e, g, draft: draftFrom(g) } : e);
-    } catch (err) {
-      setEd((e) => e && { ...e, err: String(err) });
-    }
-  }, []);
-  const save = useCallback(async () => {
-    if (!ed?.g || !ed.draft || ed.busy) return;
-    const { id, side, g, draft } = ed;
-    setEd({ ...ed, busy: true, err: "" });
-    try {
-      const r = await adjustOutline(id, side, g.measurement_id, draft.cut, draft.innerMoved ? draft.inner : undefined);
-      if (r.ok) { setEd(null); onSaved(id, side); return; }
-      if (r.changed) { // reload the new outline
-        setEd({ ...ed, busy: false, err: r.message });
-        void open(id, side);
-        return;
-      }
-      setEd({ ...ed, busy: false, err: r.message });
-    } catch (err) {
-      setEd({ ...ed, busy: false, err: String(err) });
-    }
-  }, [ed, onSaved, open]);
-  const reset = useCallback(() => setEd((e) => e?.g ? { ...e, draft: draftFrom(e.g) } : e), []);
-  return { ed, setEd, open, save, reset, close: () => setEd(null) };
+type SideEd = { g: OutlineGeometry | null; frame: Frame; draft: Draft | null; err: string; busy: boolean };
+const BLANK: SideEd = { g: null, frame: "preview", draft: null, err: "", busy: false };
+const edKey = (id: number, side: OutlineSideName) => `${id}|${side}`;
+
+// a side is edited once its lines moved, or it's drawn on the whole photo
+function isEdited(s?: SideEd): boolean {
+  if (!s?.g || !s.draft) return false;
+  if (s.frame === "photo") return true;
+  const b = baseDraft(s.g, "preview");
+  return !sameQuad(s.draft.cut, b.cut, 0.01) || !sameQuad(s.draft.inner, b.inner, 0.01);
 }
-type Adjust = ReturnType<typeof useAdjust>;
 
-function AdjustBar({ a }: { a: Adjust }) {
-  const ed = a.ed;
-  if (!ed) return null;
-  const c = ed.draft && draftCentering(ed.draft);
+function useEditors() {
+  const [eds, setEds] = useState<Record<string, SideEd>>({});
+  const ref = useRef(eds);
+  ref.current = eds;
+  const asked = useRef(new Set<string>());
+  const patch = useCallback((key: string, f: (s: SideEd) => SideEd) => setEds((e) => ({ ...e, [key]: f(e[key] ?? BLANK) })), []);
+  // the side's geometry, fetched once (eagerly one at a time, on hover in the grid)
+  const ensure = useCallback((id: number, side: OutlineSideName, again = false) => {
+    const key = edKey(id, side);
+    if (asked.current.has(key) && !again) return;
+    asked.current.add(key);
+    fetchOutlineGeometry(id, side)
+      .then((g) => patch(key, (s) => ({ ...s, g, draft: baseDraft(g, s.frame), busy: false })))
+      .catch((err) => { asked.current.delete(key); patch(key, (s) => ({ ...s, err: String(err), busy: false })); });
+  }, [patch]);
+  const setDraft = useCallback((key: string, d: Draft) => patch(key, (s) => ({ ...s, draft: d, err: "" })), [patch]);
+  const setFrame = useCallback((key: string, frame: Frame) => patch(key, (s) => ({ ...s, frame, draft: s.g ? baseDraft(s.g, frame) : null, err: "" })), [patch]);
+  const reset = useCallback((key: string) => setFrame(key, "preview"), [setFrame]);
+  const drop = useCallback((keys: string[]) => {
+    keys.forEach((k) => asked.current.delete(k));
+    setEds((e) => {
+      const n = { ...e };
+      keys.forEach((k) => delete n[k]);
+      return n;
+    });
+  }, []);
+  // save an edited side as a person's outline; false = refused (the reason on the side)
+  const save = useCallback(async (id: number, side: OutlineSideName): Promise<boolean> => {
+    const key = edKey(id, side);
+    const s = ref.current[key];
+    if (!s?.g || !s.draft) return false;
+    if (s.frame === "preview" && !draftCentering(s.draft).ok) {
+      patch(key, (x) => ({ ...x, err: "the inner border must sit inside the cut" }));
+      return false;
+    }
+    patch(key, (x) => ({ ...x, busy: true, err: "" }));
+    try {
+      const r = await adjustOutline(id, side, s.g.measurement_id, { frame: s.frame, cut: s.draft.cut, inner: s.draft.inner });
+      if (r.ok) { drop([key]); return true; }
+      patch(key, (x) => ({ ...x, busy: false, err: r.message }));
+      if (r.changed) ensure(id, side, true); // the outline moved on: reload it
+      return false;
+    } catch (err) {
+      patch(key, (x) => ({ ...x, busy: false, err: String(err) }));
+      return false;
+    }
+  }, [patch, drop, ensure]);
+  return { eds, ensure, setDraft, setFrame, reset, drop, save };
+}
+type Editors = ReturnType<typeof useEditors>;
+
+const DOUBT: Record<string, string> = {
+  check_outer_edge_lr: "template L-R", check_outer_edge_tb: "template T-B", template_frame_outside_cut: "frame outside cut",
+  template_no_match: "no template match", cut_not_card_shaped: "not card-shaped", cut_unconfirmed: "catalog cut disagrees",
+  full_art_unmeasured: "full art unmatched", ai_outline_off: "AI: off", ai_fix_failed: "AI fix failed",
+  off_size: "off size", flatbed_cut_disagrees: "flatbed cut disagrees",
+};
+
+function CheckLabel({ s }: { s: OutlineSide }) {
+  if (s.ai === "ok" || s.ai === "fixed") return <span className={AI_LABEL[s.ai][1]}>{AI_LABEL[s.ai][0]}</span>;
+  if (s.engine === "doubts") {
+    return <span className="text-amber-300" title="The pre-grader's own checks doubt these lines: look closely">checks: {(s.doubts ?? []).map((d) => DOUBT[d] ?? d).join(", ")}</span>;
+  }
+  return <span className="text-emerald-300/80" title="The pre-grader's own checks (template, catalog image, card shape) found nothing off">checks passed</span>;
+}
+
+// a side's picture with its lines draggable (hover to see the handles)
+function SideView({ it, s, E, height, zoom, eager, onEdit }: {
+  it: OutlineItem; s: OutlineSide; E: Editors; height: number; zoom: Zoom; eager: boolean; onEdit?: () => void;
+}) {
+  const key = edKey(it.id, s.side);
+  const ed = E.eds[key];
+  const { ensure } = E;
+  useEffect(() => { if (eager) ensure(it.id, s.side); }, [eager, ensure, it.id, s.side]);
+  const photo = ed?.frame === "photo";
+  const g = ed?.g;
   return (
-    <div className="space-y-1">
-      <p className="text-xs text-gray-400">{ADJUST_HELP}</p>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <button disabled={!ed.draft || ed.busy} onClick={() => void a.save()} className="px-3 py-1 rounded bg-yellow-600 text-gray-950 hover:bg-yellow-500 disabled:opacity-40">
-          {ed.busy ? "Saving…" : `Save ${ed.side} outline`} <span className="opacity-70">Enter</span>
-        </button>
-        <button onClick={a.reset} className="px-2 py-1 rounded border border-gray-700 text-gray-300 hover:bg-gray-800">Reset <span className="text-gray-500">R</span></button>
-        <button onClick={a.close} className="px-2 py-1 rounded border border-gray-700 text-gray-300 hover:bg-gray-800">Cancel <span className="text-gray-500">Esc</span></button>
-        {c && <span className={c.ok ? "text-gray-300" : "text-rose-300"}>≈ {c.ok ? `${c.lr.toFixed(1)} / ${c.tb.toFixed(1)}` : "the green lines must sit inside the yellow cut"}</span>}
-        {ed.g && !ed.g.inner_mm && <span className="text-amber-300">no inner border measured: place the green lines</span>}
-      </div>
-      {ed.err && <p className="text-xs text-rose-300">{ed.err}</p>}
+    <div onPointerEnter={() => ensure(it.id, s.side)}>
+      <OutlinePicture id={it.id} side={s.side} measurementId={g?.measurement_id ?? s.measurement_id} height={height} zoom={zoom} photo={photo}>
+        {g && ed.draft ? (imgH, nat) => (
+          <LineEditor draft={ed.draft!} edited={isEdited(ed)} photo={photo}
+            k={photo ? imgH / nat.h : imgH / (g.card_h_mm + 2 * g.margin_mm)} off={photo ? 0 : g.margin_mm}
+            setDraft={(d) => { E.setDraft(key, d); onEdit?.(); }} />
+        ) : undefined}
+      </OutlinePicture>
     </div>
   );
 }
 
-// the picture of a side, with the editor on it while that side is adjusted
-function SidePicture({ it, s, a, height, zoom }: { it: OutlineItem; s: OutlineSide; a: Adjust; height: number; zoom: Zoom }) {
-  const ed = a.ed && a.ed.id === it.id && a.ed.side === s.side ? a.ed : null;
-  const mid = ed?.g?.measurement_id ?? s.measurement_id;
+// under a side: full photo / reset, the draft's centering, its trouble
+function SideTools({ it, s, E, small }: { it: OutlineItem; s: OutlineSide; E: Editors; small?: boolean }) {
+  const key = edKey(it.id, s.side);
+  const ed = E.eds[key];
+  const edited = isEdited(ed);
+  const c = ed?.draft && edited ? draftCentering(ed.draft) : null;
+  const btn = small ? "text-[11px] px-1.5 py-0.5" : "text-xs px-2 py-0.5";
   return (
-    <OutlinePicture id={it.id} side={s.side} measurementId={mid} height={height} zoom={zoom}>
-      {ed?.g && ed.draft ? (imgH) => <OutlineEditor g={ed.g!} imgH={imgH} draft={ed.draft!} setDraft={(d) => a.setEd((e) => e && { ...e, draft: d })} /> : undefined}
-    </OutlinePicture>
+    <div className="flex flex-wrap items-center gap-2 text-xs" onClick={(e) => e.stopPropagation()}>
+      <button disabled={!ed?.g || ed.busy} onClick={() => E.setFrame(key, ed?.frame === "photo" ? "preview" : "photo")}
+        title="The lines are too far off to fix on this crop: start again on the whole listing photo"
+        className={`${btn} rounded border border-sky-800 text-sky-200 hover:bg-sky-950/50 disabled:opacity-40`}>
+        {ed?.frame === "photo" ? "back to crop" : "full photo"}
+      </button>
+      {edited && <button onClick={() => E.reset(key)} className={`${btn} rounded border border-gray-700 text-gray-300 hover:bg-gray-800`}>reset</button>}
+      {edited && <span className="text-yellow-200">moved</span>}
+      {c && <span className={c.ok ? "text-gray-300" : "text-rose-300"}>≈ {c.ok ? `${c.lr.toFixed(1)} / ${c.tb.toFixed(1)}` : "inner border outside the cut"}</span>}
+      {ed?.g && !ed.g.inner_mm && !edited && <span className="text-amber-300">no inner border measured: drag the green lines into place</span>}
+      {ed?.busy && <span className="text-gray-400">saving…</span>}
+      {ed?.err && <span className="text-rose-300">{ed.err}</span>}
+    </div>
   );
 }
 
@@ -313,15 +430,10 @@ function ListingLine({ it }: { it: OutlineItem }) {
   );
 }
 
-function Refusals({ r, onForce, busy }: { r: { sides: OutlineRefusal[]; forceable: boolean }; onForce: () => void; busy: boolean }) {
+function Refusals({ r }: { r: { sides: OutlineRefusal[] } }) {
   return (
     <div className="rounded border border-amber-700 bg-amber-950/40 p-2 text-xs text-amber-200 space-y-1">
       {r.sides.map((s) => <div key={s.side + s.code}><b className="capitalize">{s.side}</b>: {s.reason}</div>)}
-      {r.forceable && (
-        <button disabled={busy} onClick={onForce} className="mt-1 px-2 py-0.5 rounded border border-amber-600 text-amber-100 hover:bg-amber-900/60 disabled:opacity-40">
-          I&apos;ve looked: confirm anyway
-        </button>
-      )}
     </div>
   );
 }
@@ -330,6 +442,30 @@ const typing = (e: KeyboardEvent) => {
   const t = e.target as HTMLElement | null;
   return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
 };
+
+// Confirm one scan's sides: the moved ones are saved as a person's outline,
+// the rest validated as they are (a person looked: force past the AI gate).
+// Returns the sides done and the refusals.
+async function confirmSides(it: OutlineItem, sides: OutlineSideName[], E: Editors): Promise<{ done: OutlineSideName[]; refused: OutlineRefusal[] }> {
+  const done: OutlineSideName[] = [];
+  const refused: OutlineRefusal[] = [];
+  const asIs: OutlineSideName[] = [];
+  for (const side of sides) {
+    if (!isEdited(E.eds[edKey(it.id, side)])) { asIs.push(side); continue; }
+    if (await E.save(it.id, side)) done.push(side);
+    else refused.push({ side, code: "adjust", reason: "the moved lines weren't saved (see under the picture)" });
+  }
+  if (asIs.length > 0) {
+    try {
+      const r = await validateOutline(it.id, asIs, true);
+      if (r.ok) done.push(...asIs);
+      else refused.push(...r.sides);
+    } catch (e) {
+      refused.push({ side: asIs[0], code: "error", reason: String(e) });
+    }
+  }
+  return { done, refused };
+}
 
 // ---- one at a time ----
 
@@ -340,11 +476,12 @@ type RunProps = {
 
 export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProps) {
   const v = useOutlineView();
+  const E = useEditors();
   const [items, setItems] = useState<OutlineItem[] | null>(null);
   const [total, setTotal] = useState(0);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [refused, setRefused] = useState<{ sides: OutlineRefusal[]; forceable: boolean; asked: OutlineSideName[] } | null>(null);
+  const [refused, setRefused] = useState<OutlineRefusal[] | null>(null);
   const [done, setDone] = useState(0);
   const skipped = useRef(new Set<number>());
 
@@ -367,22 +504,24 @@ export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProp
     nx?.sides.forEach((s) => { void outlineImageURL(nx.id, s.side, s.measurement_id).catch(() => {}); });
   }, [items]);
 
+  const { drop } = E;
   const advance = useCallback(() => {
     setRefused(null);
     setItems((xs) => {
+      const old = xs?.[0];
+      if (old) drop(old.sides.map((s) => edKey(old.id, s.side)));
       const rest = (xs ?? []).slice(1);
       if (rest.length < 5) void load();
       return rest;
     });
-  }, [load]);
+  }, [load, drop]);
 
   // sides confirmed (or adjusted): stay on the other side, or move on
   const sidesDone = useCallback((sides: OutlineSideName[]) => {
-    if (!cur) return;
+    if (!cur || sides.length === 0) return;
     onConfirmed?.(cur.listing_id);
     const left = cur.sides.filter((s) => !sides.includes(s.side));
     if (left.length > 0) {
-      setRefused(null);
       setItems((xs) => xs && [{ ...cur, sides: left, confirmed: [...cur.confirmed, ...sides] }, ...xs.slice(1)]);
     } else {
       setDone((d) => d + 1);
@@ -391,28 +530,23 @@ export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProp
     }
   }, [cur, advance, onConfirmed]);
 
-  const a = useAdjust(useCallback((_id: number, side: OutlineSideName) => sidesDone([side]), [sidesDone]));
-
-  const confirm = useCallback(async (sides: OutlineSideName[], force = false) => {
+  const confirm = useCallback(async (sides: OutlineSideName[]) => {
     if (!cur || busy || sides.length === 0) return;
-    setBusy(true); setErr("");
+    setBusy(true); setErr(""); setRefused(null);
     try {
-      const r = await validateOutline(cur.id, sides, force);
-      if (!r.ok) { setRefused({ sides: r.sides, forceable: r.forceable, asked: sides }); return; }
-      sidesDone(sides);
-    } catch (e) {
-      setErr(String(e));
+      const r = await confirmSides(cur, sides, E);
+      if (r.refused.length > 0) setRefused(r.refused);
+      sidesDone(r.done);
     } finally {
       setBusy(false);
     }
-  }, [cur, busy, sidesDone]);
+  }, [cur, busy, sidesDone, E]);
 
   const skip = useCallback(() => {
     if (!cur) return;
     skipped.current.add(cur.id);
-    a.close();
     advance();
-  }, [cur, advance, a]);
+  }, [cur, advance]);
 
   const openFix = useCallback((s?: OutlineSide) => {
     if (cur) window.open((s ?? cur.sides[0]).editor_url, "_blank", "noopener");
@@ -421,17 +555,11 @@ export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProp
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (a.ed) { // adjusting
-        if (e.key === "Enter") { e.preventDefault(); void a.save(); }
-        else if (e.key === "Escape") a.close();
-        else if (e.key === "r" || e.key === "R") a.reset();
-        else if (e.key === "+" || e.key === "=") v.step(1);
-        else if (e.key === "-" || e.key === "_") v.step(-1);
-        else v.zoomKey(e.key);
-        return;
-      }
       if (e.key === "Enter") { e.preventDefault(); if (cur) void confirm(cur.sides.map((s) => s.side)); }
-      else if ((e.key === "a" || e.key === "A") && cur) void a.open(cur.id, cur.sides[0].side);
+      else if ((e.key === "r" || e.key === "R") && cur) cur.sides.forEach((s) => E.reset(edKey(cur.id, s.side)));
+      else if ((e.key === "p" || e.key === "P") && cur) {
+        cur.sides.forEach((s) => { const k = edKey(cur.id, s.side); E.setFrame(k, E.eds[k]?.frame === "photo" ? "preview" : "photo"); });
+      }
       else if (e.key === "f" || e.key === "F") openFix();
       else if (e.key === "s" || e.key === "S") skip();
       else if (e.key === "+" || e.key === "=") v.step(1);
@@ -440,9 +568,11 @@ export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProp
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cur, confirm, openFix, skip, v, a]);
+  }, [cur, confirm, openFix, skip, v, E]);
 
   const left = Math.max(0, total - skipped.current.size);
+  const anyEdited = !!cur && cur.sides.some((s) => isEdited(E.eds[edKey(cur.id, s.side)]));
+  const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -453,7 +583,7 @@ export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProp
         {cur && <ListingLine it={cur} />}
         <button onClick={onStop} className="ml-auto px-2 py-1 rounded border border-gray-700 text-gray-300 hover:bg-gray-800 text-sm">Stop</button>
       </div>
-      <p className="text-xs text-gray-400">{HELP} A adjusts the lines here; F opens the pre-grader.</p>
+      <p className="text-xs text-gray-400">{HELP} {DRAG_HELP} Enter confirms (saving any lines you moved), R resets, P switches to the full photo, F opens the pre-grader, S skips.</p>
       <ViewControls v={v} />
       {err && <p className="text-sm text-rose-300">{err}</p>}
       {!items ? <p className="text-sm text-gray-500">Loading…</p> : !cur ? (
@@ -462,44 +592,38 @@ export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProp
         <>
           <div className="flex flex-wrap items-start gap-4">
             {cur.sides.map((s) => {
-              const editing = a.ed?.id === cur.id && a.ed.side === s.side;
+              const edited = isEdited(E.eds[edKey(cur.id, s.side)]);
               return (
                 <div key={s.side + s.measurement_id} className="space-y-1">
-                  <div className="flex items-center gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="capitalize text-gray-200">{s.side}</span>
-                    <span className={AI_LABEL[s.ai][1]}>{AI_LABEL[s.ai][0]}</span>
+                    <CheckLabel s={s} />
                     {s.lr != null && s.tb != null && <span className="text-gray-500">{s.lr.toFixed(1)} / {s.tb.toFixed(1)}</span>}
                   </div>
-                  <SidePicture it={cur} s={s} a={a} height={v.height} zoom={v.zoom} />
-                  {editing ? <AdjustBar a={a} /> : (
-                    <div className="flex gap-2 text-xs">
-                      {cur.sides.length > 1 && (
-                        <button disabled={busy || !!a.ed} onClick={() => void confirm([s.side])}
-                          className="px-2 py-0.5 rounded border border-emerald-800 text-emerald-200 hover:bg-emerald-950/60 disabled:opacity-40">{s.side} looks right</button>
-                      )}
-                      <button disabled={!!a.ed} onClick={() => void a.open(cur.id, s.side)}
-                        className="px-2 py-0.5 rounded border border-yellow-700 text-yellow-200 hover:bg-yellow-950/50 disabled:opacity-40">adjust {s.side}</button>
-                      <button onClick={() => openFix(s)} className="px-2 py-0.5 rounded border border-gray-700 text-gray-400 hover:bg-gray-800">pre-grader ↗</button>
-                    </div>
-                  )}
+                  <SideView it={cur} s={s} E={E} height={v.height} zoom={v.zoom} eager />
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {cur.sides.length > 1 && (
+                      <button disabled={busy} onClick={() => void confirm([s.side])}
+                        className="px-2 py-0.5 rounded border border-emerald-800 text-emerald-200 hover:bg-emerald-950/60 disabled:opacity-40">{edited ? `save ${s.side}` : `${s.side} looks right`}</button>
+                    )}
+                    <SideTools it={cur} s={s} E={E} />
+                    <button onClick={() => openFix(s)} className="px-2 py-0.5 rounded border border-gray-700 text-gray-400 hover:bg-gray-800">pre-grader ↗</button>
+                  </div>
                 </div>
               );
             })}
           </div>
           {cur.confirmed.length > 0 && <p className="text-xs text-gray-500">Already confirmed: {cur.confirmed.join(", ")}</p>}
-          {refused && <Refusals r={refused} busy={busy} onForce={() => void confirm(refused.asked, true)} />}
-          {!a.ed && (
-            <div className="flex flex-wrap items-center gap-2">
-              <button disabled={busy} onClick={() => void confirm(cur.sides.map((s) => s.side))}
-                className="px-3 py-1.5 rounded bg-emerald-700 text-white hover:bg-emerald-600 disabled:opacity-40">
-                {cur.sides.length > 1 ? "Both look right ✓" : `${cur.sides[0].side[0].toUpperCase()}${cur.sides[0].side.slice(1)} looks right ✓`} <span className="text-emerald-200/70 text-xs">Enter</span>
-              </button>
-              <button onClick={() => void a.open(cur.id, cur.sides[0].side)} className="px-3 py-1.5 rounded border border-yellow-700 text-yellow-100 hover:bg-yellow-950/50">Adjust lines <span className="text-yellow-200/60 text-xs">A</span></button>
-              <button onClick={() => openFix()} className="px-3 py-1.5 rounded border border-gray-700 text-gray-200 hover:bg-gray-800">Fix in pre-grader ↗ <span className="text-gray-500 text-xs">F</span></button>
-              <button onClick={skip} className="px-3 py-1.5 rounded border border-gray-700 text-gray-300 hover:bg-gray-800">Skip <span className="text-gray-500 text-xs">S</span></button>
-              {busy && <span className="text-xs text-gray-400">confirming…</span>}
-            </div>
-          )}
+          {refused && <Refusals r={{ sides: refused }} />}
+          <div className="flex flex-wrap items-center gap-2">
+            <button disabled={busy} onClick={() => void confirm(cur.sides.map((s) => s.side))}
+              className="px-3 py-1.5 rounded bg-emerald-700 text-white hover:bg-emerald-600 disabled:opacity-40">
+              {anyEdited ? "Save & confirm ✓" : cur.sides.length > 1 ? "Both look right ✓" : `${cap(cur.sides[0].side)} looks right ✓`} <span className="text-emerald-200/70 text-xs">Enter</span>
+            </button>
+            <button onClick={() => openFix()} className="px-3 py-1.5 rounded border border-gray-700 text-gray-200 hover:bg-gray-800">Fix in pre-grader ↗ <span className="text-gray-500 text-xs">F</span></button>
+            <button onClick={skip} className="px-3 py-1.5 rounded border border-gray-700 text-gray-300 hover:bg-gray-800">Skip <span className="text-gray-500 text-xs">S</span></button>
+            {busy && <span className="text-xs text-gray-400">confirming…</span>}
+          </div>
         </>
       )}
     </div>
@@ -510,11 +634,12 @@ export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProp
 
 const GRID_PAGE = 18;
 const TILE_H = 220;
-const EDIT_MIN_H = 600; // a small tile being adjusted grows to this, across the row
+const EDIT_MIN_H = 600; // a tile on the full photo grows to this, across the row
 type TileState = { ticked: boolean; refused?: OutlineRefusal[]; done?: boolean };
 
 export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunProps) {
   const v = useOutlineView();
+  const E = useEditors();
   const [items, setItems] = useState<OutlineItem[] | null>(null);
   const [total, setTotal] = useState(0);
   const [state, setState] = useState<Record<number, TileState>>({});
@@ -530,7 +655,7 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
       const page = q.items.filter((x) => !aside.has(x.id)).slice(0, GRID_PAGE);
       setItems(page);
       setTotal(q.total);
-      // a board's run shows the sides the AI didn't pass too, unticked
+      // a board's run shows the ones that didn't pass the checks too, unticked
       setState(Object.fromEntries(page.map((x) => [x.id, { ticked: x.grid_ok }])));
       setErr("");
     } catch (e) {
@@ -539,32 +664,14 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
   }, [order, aside, scope]);
   useEffect(() => { void load(true); }, [load]);
 
-  // a side adjusted in place: the tile is done when no side is left
-  const a = useAdjust(useCallback((id: number, side: OutlineSideName) => {
-    setItems((xs) => xs && xs.map((x) => x.id === id ? { ...x, sides: x.sides.filter((s) => s.side !== side), confirmed: [...x.confirmed, side] } : x));
-    const it = items?.find((x) => x.id === id);
-    if (it) onConfirmed?.(it.listing_id);
-    if (it && it.sides.every((s) => s.side === side)) {
-      setState((s) => ({ ...s, [id]: { ticked: true, done: true } }));
-      setConfirmed((c) => c + 1);
-    }
-  }, [items, onConfirmed]));
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (a.ed) {
-        if (e.key === "Enter") { e.preventDefault(); void a.save(); return; }
-        if (e.key === "Escape") { a.close(); return; }
-        if (e.key === "r" || e.key === "R") { a.reset(); return; }
-        if (e.key === "+" || e.key === "=") { v.step(1); return; }
-        if (e.key === "-" || e.key === "_") { v.step(-1); return; }
-      }
       v.zoomKey(e.key);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [v, a]);
+  }, [v]);
 
   const ticked = useMemo(() => (items ?? []).filter((x) => state[x.id]?.ticked && !state[x.id]?.done && x.sides.length > 0), [items, state]);
 
@@ -576,20 +683,15 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
     const worker = async () => {
       for (let it = queue.shift(); it; it = queue.shift()) {
         const cur = it;
-        try {
-          // a tile the AI didn't pass is only ticked by hand: that's "I've looked"
-          const r = await validateOutline(cur.id, cur.sides.map((s) => s.side), !cur.grid_ok);
-          if (r.ok) {
-            ok++;
-            onConfirmed?.(cur.listing_id);
-            setState((s) => ({ ...s, [cur.id]: { ticked: true, done: true } }));
-          } else {
-            untick.add(cur.id);
-            setState((s) => ({ ...s, [cur.id]: { ticked: false, refused: r.sides } }));
-          }
-        } catch (e) {
+        const r = await confirmSides(cur, cur.sides.map((s) => s.side), E);
+        if (r.done.length > 0) onConfirmed?.(cur.listing_id);
+        if (r.refused.length === 0) {
+          ok++;
+          setState((s) => ({ ...s, [cur.id]: { ticked: true, done: true } }));
+        } else {
           untick.add(cur.id);
-          setState((s) => ({ ...s, [cur.id]: { ticked: false, refused: [{ side: cur.sides[0].side, code: "error", reason: String(e) }] } }));
+          setItems((xs) => xs && xs.map((x) => x.id === cur.id ? { ...x, sides: x.sides.filter((s) => !r.done.includes(s.side)), confirmed: [...x.confirmed, ...r.done] } : x));
+          setState((s) => ({ ...s, [cur.id]: { ticked: false, refused: r.refused } }));
         }
       }
     };
@@ -600,10 +702,10 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
     // unticked. Refusals stay on screen until "Next page".
     if (untick.size === 0) nextPage(new Set(ticked.map((x) => x.id)));
   };
-  // what wasn't confirmed (unticked, or refused) is set aside for the editor;
-  // the page reloads when the set changes
+  // what wasn't confirmed (unticked, or refused) is set aside for the
+  // one-at-a-time check; the page reloads when the set changes
   const nextPage = (justDone: Set<number> = new Set()) => {
-    a.close();
+    E.drop((items ?? []).flatMap((x) => x.sides.map((s) => edKey(x.id, s.side))));
     setAside((s) => new Set([...s, ...(items ?? []).filter((x) => !state[x.id]?.done && !justDone.has(x.id)).map((x) => x.id)]));
   };
 
@@ -611,6 +713,7 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
   // zoom makes every tile bigger, the whole card in view (no panning) and
   // never taller than the window
   const tileH = Math.min(TILE_H * v.zoom, Math.max(TILE_H, v.winH - 170));
+  const bigH = Math.max(tileH, Math.min(EDIT_MIN_H, v.winH - 170));
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -620,9 +723,9 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
       </div>
       <p className="text-xs text-gray-400">
         {scope
-          ? "This board's scans with a side still to confirm. The ones the AI outline check passed start ticked; tick the rest yourself once you've looked. "
-          : "Scans whose lines the AI outline check passed. Every tile starts ticked. "}
-        Click a tile to untick it and leave it, or “adjust” to drag its lines here. {HELP}
+          ? "This board's scans with a side still to confirm. The ones that passed the pre-grader's checks start ticked; tick the rest yourself once you've looked. "
+          : "Scans whose lines passed the pre-grader's checks (template, catalog image, card shape), AI or not. Every tile starts ticked. "}
+        Click a tile to untick it and leave it. {DRAG_HELP} {HELP}
       </p>
       <ViewControls v={v} sizes={false} grid />
       {err && <p className="text-sm text-rose-300">{err}</p>}
@@ -631,25 +734,27 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
           <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Math.round(2 * tileH * PREVIEW_ASPECT + 40)}px), 1fr))` }}>
             {items.map((it) => {
               const st = state[it.id] ?? { ticked: it.grid_ok };
-              const editing = a.ed?.id === it.id;
-              const toggle = () => !st.done && !busy && !editing && setState((s) => ({ ...s, [it.id]: { ticked: !st.ticked } }));
+              const big = it.sides.some((s) => E.eds[edKey(it.id, s.side)]?.frame === "photo");
+              const edited = it.sides.some((s) => isEdited(E.eds[edKey(it.id, s.side)]));
+              const toggle = () => !st.done && !busy && setState((s) => ({ ...s, [it.id]: { ticked: !st.ticked } }));
+              const tick = () => !st.done && !st.ticked && setState((s) => ({ ...s, [it.id]: { ticked: true } }));
               return (
-                <div key={it.id} onClick={toggle} style={editing && tileH < EDIT_MIN_H ? { gridColumn: "1 / -1" } : undefined}
-                  className={`rounded border p-2 space-y-1 ${editing ? "border-yellow-600 bg-gray-950" : "cursor-pointer"} ${!editing && (st.done ? "border-emerald-700 bg-emerald-950/30 opacity-60" : st.ticked ? "border-indigo-600 bg-gray-950" : "border-gray-800 bg-gray-950/40 opacity-70")}`}>
+                <div key={it.id} onClick={toggle} style={big ? { gridColumn: "1 / -1" } : undefined}
+                  className={`cursor-pointer rounded border p-2 space-y-1 ${st.done ? "border-emerald-700 bg-emerald-950/30 opacity-60" : edited ? "border-yellow-600 bg-gray-950" : st.ticked ? "border-indigo-600 bg-gray-950" : "border-gray-800 bg-gray-950/40 opacity-70"}`}>
                   <div className="flex items-center gap-2 text-xs">
                     <input type="checkbox" readOnly checked={st.ticked || !!st.done} className="pointer-events-none" />
                     <span className="truncate text-gray-200">{it.name} #{it.number}</span>
                     {st.done && <span className="text-emerald-300">confirmed</span>}
-                    {!it.grid_ok && !st.done && <span className="text-amber-300/80">{it.sides.map((s) => `${s.side}: ${AI_LABEL[s.ai][0].replace("AI: ", "AI ")}`).join(" · ")}</span>}
+                    {edited && !st.done && <span className="text-yellow-200">moved: saved on confirm</span>}
                   </div>
+                  {!it.grid_ok && !st.done && (
+                    <div className="flex flex-wrap gap-2 text-[11px]">{it.sides.map((s) => <span key={s.side}><span className="capitalize text-gray-400">{s.side}</span> <CheckLabel s={s} /></span>)}</div>
+                  )}
                   <div className="flex flex-wrap gap-2">
                     {it.sides.map((s) => (
-                      <div key={s.side} className="space-y-1" onClick={(e) => editing && e.stopPropagation()}>
-                        <SidePicture it={it} s={s} a={a} height={editing ? Math.max(tileH, Math.min(EDIT_MIN_H, v.winH - 170)) : tileH} zoom={1} />
-                        {editing && a.ed?.side === s.side ? <AdjustBar a={a} /> : !st.done && (
-                          <button disabled={busy || (!!a.ed && !editing)} onClick={(e) => { e.stopPropagation(); void a.open(it.id, s.side); }}
-                            className="text-[11px] px-1.5 py-0.5 rounded border border-yellow-800 text-yellow-200 hover:bg-yellow-950/50 disabled:opacity-40">adjust {s.side}</button>
-                        )}
+                      <div key={s.side} className="space-y-1">
+                        <SideView it={it} s={s} E={E} height={big ? bigH : tileH} zoom={1} eager={false} onEdit={tick} />
+                        {!st.done && <SideTools it={it} s={s} E={E} small />}
                       </div>
                     ))}
                   </div>
@@ -664,7 +769,7 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
             })}
           </div>
           <div className="flex items-center gap-2">
-            <button disabled={busy || ticked.length === 0 || !!a.ed} onClick={() => void confirmTicked()}
+            <button disabled={busy || ticked.length === 0} onClick={() => void confirmTicked()}
               className="px-3 py-1.5 rounded bg-emerald-700 text-white hover:bg-emerald-600 disabled:opacity-40">
               {busy ? "Confirming…" : `Confirm ticked (${ticked.length})`}
             </button>
@@ -691,9 +796,9 @@ function OrderSelect({ order, pick }: { order: OutlineOrder; pick: (o: OutlineOr
 }
 
 // The AI outline check paused on the pre-grader: these runs are a person
-// confirming lines (no AI is queued), so they stay on; only the "AI ✓"
-// list stops growing until it's resumed.
-const OUTLINE_PAUSED_NOTE = "The AI outline check is paused on the pre-grader: no new scans get an AI ✓ until it's resumed. Confirming by eye here still works.";
+// confirming lines (no AI is queued) and Quick confirm goes by the
+// pre-grader's programmatic checks, so they stay on.
+const OUTLINE_PAUSED_NOTE = "The AI outline check is paused on the pre-grader. Quick confirm goes by the pre-grader's own checks and confirming by eye here still works.";
 function PausedTag() {
   return <span className="px-1.5 py-0.5 rounded border border-amber-900/70 text-[11px] text-amber-300/80" title={OUTLINE_PAUSED_NOTE}>{AI_PAUSED_LABEL}</span>;
 }
@@ -711,11 +816,11 @@ export function OutlineLaunch({ onStart }: { onStart: (mode: "one" | "grid", ord
     <span className="inline-flex flex-wrap items-center gap-2 text-sm print:hidden">
       <span className="text-xs text-gray-500">All watchlist scans:</span>
       <button onClick={() => onStart("one", order)} className="px-3 py-1 rounded border border-fuchsia-800 text-fuchsia-200 hover:bg-fuchsia-950/50"
-        title="Confirm the pre-grader's lines on watchlist listing scans, one at a time (keyboard: Enter, A, F, S, + / −, M)">
+        title="Confirm or drag the pre-grader's lines on watchlist listing scans, one at a time (keyboard: Enter, R, P, F, S, + / −, M)">
         Check outlines{counts ? ` (${counts.one})` : ""}
       </button>
       <button onClick={() => onStart("grid", order)} className="px-3 py-1 rounded border border-cyan-800 text-cyan-200 hover:bg-cyan-950/50"
-        title={`Confirm, in pages, the watchlist scans whose lines the AI outline check passed${outlinePaused ? `\n\n${OUTLINE_PAUSED_NOTE}` : ""}`}>
+        title={`Confirm, in pages, the watchlist scans whose lines passed the pre-grader's checks (or the AI's)${outlinePaused ? `\n\n${OUTLINE_PAUSED_NOTE}` : ""}`}>
         Quick confirm{counts ? ` (${counts.grid})` : ""}
       </button>
       <OrderSelect order={order} pick={pick} />
@@ -765,8 +870,8 @@ export function OutlineScope({ listings, label, onDone }: { listings: OutlineSco
         Check outlines{counts ? ` (${counts.one})` : ""}
       </button>
       <button onClick={() => setRun({ mode: "grid", scope })} className="px-2 py-1 rounded border border-cyan-800 text-cyan-200 hover:bg-cyan-950/50"
-        title={`Quick-confirm this view's scans in pages: the AI-passed ones start ticked${outlinePaused ? `\n\n${OUTLINE_PAUSED_NOTE}` : ""}`}>
-        Quick confirm{counts ? ` (${counts.one}${counts.grid < counts.one ? ` · ${counts.grid} AI ✓` : ""})` : ""}
+        title={`Quick-confirm this view's scans in pages: the ones that passed the checks start ticked${outlinePaused ? `\n\n${OUTLINE_PAUSED_NOTE}` : ""}`}>
+        Quick confirm{counts ? ` (${counts.one}${counts.grid < counts.one ? ` · ${counts.grid} passed` : ""})` : ""}
       </button>
       <OrderSelect order={order} pick={pick} />
       {outlinePaused && <PausedTag />}
