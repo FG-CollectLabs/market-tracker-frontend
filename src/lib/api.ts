@@ -5076,6 +5076,7 @@ export function compareSellAvenues(category: AvenueCategory, prices: number[], m
 export type OutlineSideName = "front" | "back";
 export interface OutlineSide {
   side: OutlineSideName; measurement_id: number; ai: "ok" | "fixed" | "off" | "not_checked";
+  engine?: "ok" | "doubts"; doubts?: string[]; // the pre-grader's programmatic checks
   lr?: number; tb?: number; flags?: string[]; editor_url: string;
 }
 export interface OutlineItem {
@@ -5105,18 +5106,25 @@ export interface OutlineGeometry {
   side: OutlineSideName; measurement_id: number; status: string;
   inner_mm: { left: number; right: number; top: number; bottom: number } | null;
   card_w_mm: number; card_h_mm: number; margin_mm: number; preview_h_px: number;
+  // on the whole listing photo, in its pixels, TL TR BR BL (inner: a 3 mm guess while inner_mm is null)
+  outer_quad_px: [number, number][]; inner_quad_px: [number, number][];
 }
 export function fetchOutlineGeometry(id: number, side: OutlineSideName): Promise<OutlineGeometry> {
   return adminFetch(`/v1/admin/outline-check/${id}/geometry?side=${side}`);
 }
 export interface OutlineInnerLines { left: number; right: number; top: number; bottom: number }
 export type OutlineAdjustResult = { ok: true; measurement_id: number; warning?: string } | { ok: false; changed: boolean; message: string };
-// The quick fix: the card's corners (TL TR BR BL) and, when moved, the inner
-// border's lines, in the preview's card mm. Saved as a person's accepted outline.
-export async function adjustOutline(id: number, side: OutlineSideName, measurementId: number, cutMM: [number, number][], inner?: OutlineInnerLines): Promise<OutlineAdjustResult> {
+// The quick fix: the card's corners and the inner border's corners (each TL
+// TR BR BL), in the preview's card mm, or (frame "photo") on the whole
+// listing photo in its pixels. Saved as a person's accepted outline.
+export type OutlineFix = { frame: "preview" | "photo"; cut: [number, number][]; inner: [number, number][] };
+export async function adjustOutline(id: number, side: OutlineSideName, measurementId: number, fix: OutlineFix): Promise<OutlineAdjustResult> {
+  const req = fix.frame === "photo"
+    ? { side, measurement_id: measurementId, frame: "photo", cut_px: fix.cut, inner_quad_px: fix.inner }
+    : { side, measurement_id: measurementId, cut_mm: fix.cut, inner_quad_mm: fix.inner };
   const res = await fetch(`${BASE}/v1/admin/outline-check/${id}/adjust`, {
     method: "POST", headers: { ...(await authHeaders()), "Content-Type": "application/json" },
-    body: JSON.stringify({ side, measurement_id: measurementId, cut_mm: cutMM, inner_lines_mm: inner }),
+    body: JSON.stringify(req),
   });
   const body = await res.json().catch(() => ({}));
   if (res.ok) return { ok: true, measurement_id: body.measurement_id, warning: body.warning };
@@ -5138,6 +5146,23 @@ export function outlineImageURL(id: number, side: OutlineSideName, measurementId
     })();
     p.catch(() => outlineURLs.delete(key));
     outlineURLs.set(key, p);
+  }
+  return p;
+}
+// The whole listing photo a side was measured on (for an outline too far
+// off for the cropped preview), as an object URL.
+const photoURLs = new Map<string, Promise<string>>();
+export function outlinePhotoURL(id: number, side: OutlineSideName): Promise<string> {
+  const key = `${id}|${side}`;
+  let p = photoURLs.get(key);
+  if (!p) {
+    p = (async () => {
+      const res = await fetch(`${BASE}/v1/admin/outline-check/${id}/photo?side=${side}`, { headers: await authHeaders() });
+      if (!res.ok) throw new Error(`${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+      return URL.createObjectURL(await res.blob());
+    })();
+    p.catch(() => photoURLs.delete(key));
+    photoURLs.set(key, p);
   }
   return p;
 }
