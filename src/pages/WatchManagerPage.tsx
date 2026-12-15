@@ -93,21 +93,29 @@ function SuggestionRow({ s, picked, onPick, onDecide, busy }: {
   );
 }
 
+const AUDIT_AI_MAX = 5; // most AI review jobs one audit run queues
+
 function AuditBar({ sets, onDone }: { sets: BrowseSet[]; onDone: () => void }) {
   const [codes, setCodes] = useState("");
-  const [ai, setAi] = useState(true);
+  const [ai, setAi] = useState(false); // AI only when asked for
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const run = async (list: string[]) => {
     setMsg("");
     const total: Record<string, number> = {};
+    // each chunk of 5 sets is one AI review job: say how many first, and cap it
+    const chunks = Math.ceil(list.length / 5);
+    let aiLeft = ai ? Math.min(chunks, AUDIT_AI_MAX) : 0;
+    if (ai && !window.confirm(`AI review queues ${aiLeft} AI job${aiLeft === 1 ? "" : "s"} (one per 5 sets${chunks > AUDIT_AI_MAX ? `; capped at ${AUDIT_AI_MAX}, the other ${list.length - AUDIT_AI_MAX * 5} sets are audited without AI` : ""}). Go ahead?`)) return;
+    let queued = 0;
     for (let i = 0; i < list.length; i += 5) {
       const chunk = list.slice(i, i + 5);
       setBusy(`Auditing ${chunk.join(", ")} (${Math.min(i + 5, list.length)} of ${list.length} sets)…`);
       try {
-        const r = await runWatchAudit({ set_codes: chunk, ai });
+        const r = await runWatchAudit({ set_codes: chunk, ai: aiLeft > 0 });
         for (const [k, v] of Object.entries(r.audit.counts)) total[k] = (total[k] ?? 0) + v;
-        if (r.ai_error) setMsg(`AI review not queued: ${r.ai_error}`);
+        if (r.audit.ai_job_id) { queued++; aiLeft--; }
+        if (r.ai_error) { aiLeft = 0; setMsg(`${/limit/i.test(r.ai_error) ? "AI limit reached" : "AI review not queued"}: ${r.ai_error}. The audit itself ran; review the suggestions by hand.`); }
       } catch (e) {
         setMsg(`${chunk.join(", ")}: ${e instanceof Error ? e.message : String(e)}`);
         break;
@@ -116,7 +124,7 @@ function AuditBar({ sets, onDone }: { sets: BrowseSet[]; onDone: () => void }) {
     setBusy("");
     setMsg((m) => m || `${total.suggestions ?? 0} suggestions from ${total.cards ?? 0} cards` +
       (total.held_back ? ` · ${total.held_back} held back by your earlier rejections (market hasn't moved)` : "") +
-      (ai && total.suggestions ? " · AI review queued" : ""));
+      (queued ? ` · ${queued} AI review job${queued === 1 ? "" : "s"} queued` : ""));
     onDone();
   };
   const watched = async () => {
