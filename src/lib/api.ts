@@ -5198,3 +5198,41 @@ export async function validateOutline(id: number, sides: OutlineSideName[], forc
   if (res.status === 409) return { ok: false, sides: body.sides ?? [], forceable: !!body.forceable, message: body.message ?? "refused" };
   throw new Error(`${res.status}: ${body.message ?? "error"}`);
 }
+
+// ---- Top-label centering study (FG's 48/52 contender cut) ----
+export interface TLSide { lr: number; tb: number; worst: number; outline: "confirmed" | "ok" | "doubted"; doubts?: string[]; err_pp?: number }
+export interface TLSubs { centering: number | null; corners: number | null; edges: number | null; surface: number | null }
+export interface TLSlab {
+  source: string; listing_id: string; url: string; cert?: string; grade_key: string; grader: string; label?: string;
+  subgrades?: TLSubs; subgrades_from?: string; groups: string[]; display_key: string; set: string; number: string;
+  era: string; design: "bordered" | "full_art"; sale_price_cents?: number; sale_all_in_cents?: number; sold_at?: string; sale_venue?: string;
+  image_source: string; front_image: string; back_image: string; front: TLSide | null; back: TLSide | null;
+}
+export interface TLPct { p25: number; p50: number; p75: number; p90: number }
+export interface TLShare { front: number | null; back: number | null; both: number | null; front_lr: number | null; front_tb: number | null; back_lr: number | null; back_tb: number | null }
+export interface TLStats {
+  group: string; design: string; era: string; n: number; n_front: number; n_back: number; n_confirmed: number;
+  front_worst: TLPct | null; back_worst: TLPct | null; within_48_52: TLShare; within_48_5_51_5: TLShare;
+}
+export interface TLAnswer {
+  group: string; design: string; n_front: number; n_back: number; front_needed: number | null; back_needed: number | null;
+  front_needed_ci80?: number[]; back_needed_ci80?: number[]; front_verdict: string; back_verdict: string; confidence: string; why: string[];
+}
+export interface TLBoundary { design: string; side: string; n_centering_10: number; n_centering_9_5: number; cut: number | null; share_10_within: number | null; share_9_5_within: number | null; note?: string }
+export interface TLReport {
+  version: string; as_of: string; outlines: string; groups: TLStats[]; answers: TLAnswer[]; boundary: TLBoundary[];
+  coverage: Record<string, number>; group_titles: Record<string, string>; method: string[];
+}
+export interface TLGroupCount { group: string; eligible: number; measured: number; limit: number; would_send: number }
+export function topLabelCollect(dryRun: boolean): Promise<{ dry_run: boolean; groups: TLGroupCount[]; sending: number; per_click: number; auto_per_day: number }> {
+  return adminFetch(`/v1/admin/top-label/collect`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dry_run: dryRun }) });
+}
+export function fetchTopLabelReport(allOutlines = false): Promise<TLReport> {
+  return adminFetch(`/v1/admin/top-label/centering${allOutlines ? "?outlines=all" : ""}`);
+}
+export function fetchTopLabelQueue(): Promise<{ total: number; slabs: TLSlab[] }> {
+  return adminFetch(`/v1/admin/top-label/labels`);
+}
+export function saveTopLabel(body: { source: string; listing_id: string; label?: string; centering?: number | null; corners?: number | null; edges?: number | null; surface?: number | null; unreadable?: boolean }): Promise<{ ok: boolean }> {
+  return adminFetch(`/v1/admin/top-label/labels`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}

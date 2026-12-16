@@ -15,6 +15,7 @@ import RiftboundTimingPage from "./pages/RiftboundTimingPage";
 import RiftboundChampionsPage from "./pages/RiftboundChampionsPage";
 import RiftboundAutoWatchPage from "./pages/RiftboundAutoWatchPage";
 import PcgPage from "./pages/PcgPage";
+import TopLabelPage from "./pages/TopLabelPage";
 import SellerPage from "./pages/SellerPage";
 import DealsPage from "./pages/DealsPage";
 import BuyWindowsPage from "./pages/BuyWindowsPage";
@@ -173,6 +174,7 @@ const NAV: NavEntry[] = [
       { section: SINGLES, to: "/rankings", label: "Rankings", hint: "Cards ranked by play" },
       { section: SINGLES, to: "/promos", label: "Promos", hint: "Card classes: promos, exotics" },
       { section: SINGLES, to: "/pcg", label: "PCG grading", hint: "PCG grade odds and PCG vs PSA prices: when PCG pays" },
+      { section: SINGLES, to: "/top-labels", label: "Top-label centering", hint: "What centering earns BGS Black Labels, CGC / PCG Pristine and PSA 10s: the check on the 48/52 contender cut" },
       { section: SINGLES, to: "/channels", label: "Sell channels", hint: "What cards sell for by platform and consigner" },
       { section: SINGLES, to: "/channels/comc", label: "COMC payouts", hint: "COMC auction results vs market by price band, and what you keep as store credit, cash or Blowout credit" },
       { section: SINGLES, to: "/auction-timing", label: "Auction timing", hint: "When to put graded copies into the Fanatics weekly auction: crowding, surges, our copies scored" },
@@ -298,6 +300,7 @@ export default function App() {
             <Route path="/rb/auto-watch" element={<RiftboundAutoWatchPage />} />
             <Route path="/rb/pcg" element={<PcgPage game="riftbound" />} />
             <Route path="/pcg" element={<PcgPage game="pokemon" />} />
+            <Route path="/top-labels" element={<TopLabelPage />} />
             <Route path="/rb/watchlist" element={<RiftboundWatchlistPage />} />
             <Route path="/rb/deals" element={<RiftboundDealsPage />} />
             <Route path="/riftbound" element={<Navigate to="/rb" replace />} />
