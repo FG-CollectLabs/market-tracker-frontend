@@ -2,7 +2,7 @@ import { AIReady, AutoMore, CheckAll, ChainCheck } from "./BoardTools";
 import { OutlineFilter, OutlineScope, outlineMatches, type OutlineFilterValue } from "./OutlineCheck";
 import { useOddsRefreshing } from "../lib/useOddsReload";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { fetchConsignerBoard, fetchSellerPage, startSellerSweep, type HuntListing, type HuntListingsReport, type ValueSource } from "../lib/api";
+import { fetchConsignerBoard, fetchSellerPage, putTrustedSeller, startSellerSweep, type HuntListing, type HuntListingsReport, type TrustedSeller, type ValueSource } from "../lib/api";
 import { MiniSpinner, Spinner, ErrorMsg } from "./Spinner";
 import { ShowFilter, countShows, showOf, type Show } from "./ActionCell";
 import type { HitReview } from "../lib/api";
@@ -50,7 +50,10 @@ const best = (l: HuntListing) => {
   return a == null ? c : c == null ? a : Math.max(a, c);
 };
 
-export default function ConsignerBoard({ seller, setSeller }: { seller: string; setSeller: (s: string) => void }) {
+// kind "trusted": the same board for the trusted sellers (copies that arrive
+// gem-ready), with each seller's gradable / gem ratios on top.
+export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: { seller: string; setSeller: (s: string) => void; kind?: "trusted" }) {
+  const trustedBoard = boardKind === "trusted";
   const [source, setSource] = useState<ValueSource | "">("ebay");
   const [ending, setEnding] = useState<Ending>("tomorrow");
   const [kind, setKind] = useState<"" | "auction" | "buy_now">("");
@@ -77,12 +80,12 @@ export default function ConsignerBoard({ seller, setSeller }: { seller: string; 
     let live = true;
     setLoading(true);
     setErr(null);
-    fetchConsignerBoard({ years: 5, gradeAt: 4.5, feeGrowth: 0.03, valueSource: source || undefined })
+    fetchConsignerBoard({ years: 5, gradeAt: 4.5, feeGrowth: 0.03, valueSource: source || undefined, kind: boardKind })
       .then((r) => live && setRep(r))
       .catch((e) => live && setErr(String(e)))
       .finally(() => { if (live) { setLoading(false); settle(oddsReload); } });
     return () => { live = false; };
-  }, [source, oddsReload, scanned, settle]);
+  }, [source, oddsReload, scanned, settle, boardKind]);
 
   const base = useMemo(() => {
     const until = endsBefore(ending);
@@ -138,18 +141,22 @@ export default function ConsignerBoard({ seller, setSeller }: { seller: string; 
   const page = rows.slice(0, shown);
   return (
     <div className="space-y-4">
-      <p className="text-sm text-gray-400 max-w-4xl">
+      {trustedBoard ? <p className="text-sm text-gray-400 max-w-4xl">
+        Every raw copy your trusted sellers have listed of a tracked card: sellers whose copies arrive gem-ready. Their stores are scanned like the
+        consigners'. Ratios: what you enter from the admin app's arrivals (every copy bought from them), next to what the tracker counts from its own won bids.
+      </p> : <p className="text-sm text-gray-400 max-w-4xl">
         Every raw copy your consigners have listed of a tracked card, on a hunt list or not: gradable gems of cards you aren't buying yet
         (is it near its expected low?) and gradable copies of cards well past their buy window, from the consigners you're already ordering
         from. Same costing and pre-grade odds as the Hunt list. Auctions soonest first.
-      </p>
+      </p>}
+      {trustedBoard && rep && <TrustedPanel sellers={rep.trust ?? []} onChange={() => setScanned((n) => n + 1)} />}
 
       {err && <ErrorMsg msg={err} />}
       {!rep && !err && <div className="text-sm text-gray-500 flex items-center gap-2"><Spinner /> Pricing every consigner copy (up to a minute the first time)…</div>}
       {rep && (
         <>
           <div className="flex flex-wrap items-end gap-1 border-b border-gray-800">
-            {[{ username: "", label: "All consigners", priced: rep.sellers.reduce((a, s) => a + s.priced, 0) }, ...rep.sellers].map((s) => (
+            {[{ username: "", label: trustedBoard ? "All trusted sellers" : "All consigners", priced: rep.sellers.reduce((a, s) => a + s.priced, 0) }, ...rep.sellers].map((s) => (
               <button key={s.username || "all"} onClick={() => setSeller(s.username)}
                 className={`px-3 py-1.5 text-sm rounded-t border-x border-t -mb-px ${seller === s.username ? "border-gray-700 bg-gray-900 text-white" : "border-transparent text-gray-400 hover:text-gray-200"}`}>
                 {s.label} <span className="text-xs text-gray-500 tabular-nums" title="raw copies priced">{s.priced}</span>
@@ -320,5 +327,94 @@ function ScanEnding({ seller, onDone, compact }: { seller: string; onDone: () =>
       </button>
       {msg && <span className={state === "failed" ? "text-red-400" : "text-gray-500"}>{msg}</span>}
     </span>
+  );
+}
+
+const pctS = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v * 100)}%`);
+
+// The trusted sellers and their ratios: manual (from the admin app), editable
+// in place, next to the tracker's own count; add or remove a seller.
+function TrustedPanel({ sellers, onChange }: { sellers: TrustedSeller[]; onChange: () => void }) {
+  const [edit, setEdit] = useState<string | null>(null);
+  const [draft, setDraft] = useState({ gradable: "", gem: "", n: "", note: "" });
+  const [add, setAdd] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const num = (s: string) => (s.trim() === "" ? null : Number(s));
+  const run = async (body: Parameters<typeof putTrustedSeller>[0]) => {
+    setBusy(true); setErr("");
+    try { await putTrustedSeller(body); setEdit(null); setAdd(""); onChange(); }
+    catch (e) { setErr(String(e).replace(/^Error: /, "")); }
+    finally { setBusy(false); }
+  };
+  const start = (s: TrustedSeller) => {
+    setEdit(s.username);
+    setDraft({ gradable: s.gradable_pct == null ? "" : String(Math.round(s.gradable_pct * 100)), gem: s.gem_pct == null ? "" : String(Math.round(s.gem_pct * 100)),
+      n: s.sample_n == null ? "" : String(s.sample_n), note: s.note ?? "" });
+  };
+  const save = (u: string) => {
+    const g = num(draft.gradable), m = num(draft.gem), n = num(draft.n);
+    if ([g, m].some((v) => v != null && (isNaN(v) || v < 0 || v > 100)) || (n != null && (isNaN(n) || n < 0))) { setErr("Percentages 0–100, n a count"); return; }
+    void run({ username: u, gradable_pct: g == null ? null : g / 100, gem_pct: m == null ? null : m / 100, sample_n: n, note: draft.note });
+  };
+  const inp = "w-14 rounded border border-gray-700 bg-gray-950 px-1 py-0.5 text-gray-200 tabular-nums";
+  return (
+    <div className="rounded-lg border border-gray-800 bg-gray-900 p-3 text-xs space-y-2">
+      <table className="w-full">
+        <thead className="text-gray-400 text-left">
+          <tr>
+            <th className="px-2 py-1">Seller</th>
+            <th className="px-2 py-1" title="From the admin app's arrivals: every copy bought from them">Gradable (admin)</th>
+            <th className="px-2 py-1" title="Copies that graded (or would grade) a 10, from the admin app">Gem (admin)</th>
+            <th className="px-2 py-1">n</th>
+            <th className="px-2 py-1" title="The tracker's own won bids from this seller: arrived gradable / checked in hand, and 10s of graded">Tracker bids</th>
+            <th className="px-2 py-1">Live raw</th><th className="px-2 py-1">Note</th><th />
+          </tr>
+        </thead>
+        <tbody>
+          {sellers.map((s) => edit === s.username ? (
+            <tr key={s.username} className="border-t border-gray-800">
+              <td className="px-2 py-1 text-gray-200">{s.label}</td>
+              <td className="px-2 py-1"><input value={draft.gradable} onChange={(e) => setDraft({ ...draft, gradable: e.target.value })} className={inp} placeholder="%" /></td>
+              <td className="px-2 py-1"><input value={draft.gem} onChange={(e) => setDraft({ ...draft, gem: e.target.value })} className={inp} placeholder="%" /></td>
+              <td className="px-2 py-1"><input value={draft.n} onChange={(e) => setDraft({ ...draft, n: e.target.value })} className={inp} placeholder="copies" /></td>
+              <td className="px-2 py-1 text-gray-500">{s.gradable}/{s.arrived}</td>
+              <td className="px-2 py-1 text-gray-500 tabular-nums">{s.live_raw}</td>
+              <td className="px-2 py-1"><input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} className="w-full rounded border border-gray-700 bg-gray-950 px-1 py-0.5 text-gray-200" /></td>
+              <td className="px-2 py-1 whitespace-nowrap">
+                <button disabled={busy} onClick={() => save(s.username)} className="text-emerald-300 hover:text-emerald-200">save</button>
+                <button onClick={() => setEdit(null)} className="ml-2 text-gray-500 hover:text-gray-300">cancel</button>
+              </td>
+            </tr>
+          ) : (
+            <tr key={s.username} className="border-t border-gray-800 tabular-nums">
+              <td className="px-2 py-1 text-gray-200">{s.label}</td>
+              <td className="px-2 py-1 text-gray-100">{pctS(s.gradable_pct)}</td>
+              <td className="px-2 py-1 text-gray-100">{pctS(s.gem_pct)}</td>
+              <td className="px-2 py-1 text-gray-400" title={s.updated_at ? `updated ${new Date(s.updated_at).toLocaleDateString()}` : ""}>{s.sample_n ?? "—"}</td>
+              <td className="px-2 py-1 text-gray-300" title={`${s.won} won · ${s.not_gradable} not gradable · ${s.graded} graded`}>
+                {s.arrived ? `${s.gradable}/${s.arrived} gradable` : `${s.won} won, none checked`}{s.graded ? ` · ${s.tens}/${s.graded} 10s` : ""}
+              </td>
+              <td className="px-2 py-1 text-gray-400">{s.live_raw}</td>
+              <td className="px-2 py-1 text-gray-400">{s.note}</td>
+              <td className="px-2 py-1 whitespace-nowrap">
+                <button onClick={() => start(s)} className="text-indigo-300 hover:text-indigo-200">edit</button>
+                <button disabled={busy} onClick={() => { if (window.confirm(`Remove ${s.label} from trusted sellers? Its ratios are kept.`)) void run({ username: s.username, trusted: false }); }}
+                  className="ml-2 text-gray-500 hover:text-rose-300">remove</button>
+              </td>
+            </tr>
+          ))}
+          {sellers.length === 0 && <tr><td colSpan={8} className="px-2 py-2 text-gray-500">No trusted sellers yet.</td></tr>}
+        </tbody>
+      </table>
+      <div className="flex items-center gap-2">
+        <input value={add} onChange={(e) => setAdd(e.target.value)} placeholder="eBay seller ID" className="w-44 rounded border border-gray-700 bg-gray-950 px-2 py-0.5 text-gray-200"
+          onKeyDown={(e) => { if (e.key === "Enter" && add.trim()) void run({ username: add.trim(), trusted: true }); }} />
+        <button disabled={busy || !add.trim()} onClick={() => void run({ username: add.trim(), trusted: true })}
+          className="px-2 py-0.5 rounded border border-emerald-800 text-emerald-200 hover:bg-emerald-950/50 disabled:opacity-40">Add trusted seller</button>
+        <span className="text-gray-500">their store is scanned with the consigners' (new listings show after the next store scan)</span>
+        {err && <span className="text-rose-400">{err}</span>}
+      </div>
+    </div>
   );
 }
