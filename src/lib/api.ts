@@ -3375,7 +3375,8 @@ export interface CopyTiming {
 export interface HuntSeller {
   username: string;
   label: string;
-  kind: "consigner" | "raw_seller";
+  kind: "consigner" | "trusted" | "raw_seller";
+  trusted?: boolean;
   ship_rule: ShipRule;
   live: number;
   priced: number;
@@ -3389,6 +3390,21 @@ export interface HuntListingsReport {
   listings: HuntListing[];
   passed: number;
   method: string;
+  trust?: TrustedSeller[]; // the trusted sellers board: each seller's ratios
+}
+
+// Trusted sellers: manual ratios from the admin app's arrivals, and the
+// tracker's own count from won bids.
+export interface TrustedSeller {
+  username: string; label: string;
+  gradable_pct: number | null; gem_pct: number | null; sample_n: number | null; note?: string; updated_at?: string;
+  won: number; arrived: number; gradable: number; not_gradable: number; graded: number; tens: number; live_raw: number;
+}
+export function fetchTrustedSellers(): Promise<{ sellers: TrustedSeller[] }> {
+  return adminFetch(`/v1/admin/trusted-sellers`);
+}
+export function putTrustedSeller(body: { username: string; trusted?: boolean; gradable_pct?: number | null; gem_pct?: number | null; sample_n?: number | null; note?: string }): Promise<{ sellers: TrustedSeller[] }> {
+  return adminFetch(`/v1/admin/trusted-sellers`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
 export function fetchWatchHunt(o: { seller?: string; years: number; gradeAt: number; feeGrowth: number; valueSource?: ValueSource }): Promise<HuntListingsReport> {
@@ -3400,9 +3416,10 @@ export function fetchWatchHunt(o: { seller?: string; years: number; gradeAt: num
 
 // Consigner board: every raw copy the tracked consigners have listed of a
 // tracked or watched card (hunt list or not), auctions soonest first.
-export function fetchConsignerBoard(o: { years: number; gradeAt: number; feeGrowth: number; valueSource?: ValueSource }): Promise<HuntListingsReport> {
+export function fetchConsignerBoard(o: { years: number; gradeAt: number; feeGrowth: number; valueSource?: ValueSource; kind?: "trusted" }): Promise<HuntListingsReport> {
   const q = new URLSearchParams({ years: String(o.years), grade_at: String(o.gradeAt), fee_growth: String(o.feeGrowth) });
   if (o.valueSource) q.set("value_source", o.valueSource);
+  if (o.kind) q.set("kind", o.kind); // last: the server keeps this URL warm
   return adminFetch(`/v1/admin/watchlist/board?${q}`);
 }
 
