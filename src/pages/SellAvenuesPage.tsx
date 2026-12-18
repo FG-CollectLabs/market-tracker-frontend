@@ -1,9 +1,10 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  compareSellAvenues, deleteSellAvenue, fetchSellAvenues, previewSellAvenue, saveSellAvenue, sellExpectation,
+  compareSellAvenues, deleteSellAvenue, fetchSellAvenues, previewSellAvenue, psaCompare, saveSellAvenue, sellExpectation,
   type AvenueBreakdown, type AvenueCapture, type AvenueCategory, type AvenueTerms, type AvenueTier, type CaptureGrade, type CaptureUse,
-  type MarketBreakdown, type SellAvenue, type SellAvenueOut, type SellExpectItem,
+  type MarketBreakdown, type PsaCompareItem, type PsaCompareResponse, type SellAvenue, type SellAvenueOut, type SellExpectItem,
 } from "../lib/api";
+import { PSA_LIMITS, fmtDays, loadPremium, parsePsaLines, pick, savePremium, totals, type PsaLineError } from "../lib/psaCompare";
 import { Spinner } from "../components/Spinner";
 
 // Settings › Sell avenues: every place to sell (consigners, marketplaces,
@@ -75,6 +76,7 @@ function NetCell({ b }: { b: AvenueBreakdown }) {
 
 const captureSrc = (u: CaptureUse) =>
   u.source === "band" ? `${u.n} sales in this price band` : u.source === "channel" ? `${u.n} sales, all prices (band too thin)`
+    : u.source === "peers" && u.channel?.startsWith("consigners_all:") ? `too few of its own: what tracked consigners selling the same way get at this price, ${u.n} sales`
     : u.source === "peers" ? `not measured (not a tracked seller): what tracked consigners get at this price, ${u.n} sales`
     : u.source === "assumed" ? "your % (not enough measured sales)" : "no measure and no % set: assumes market";
 
@@ -294,6 +296,196 @@ function SortTab() {
           </table>
         </>
       )}
+    </div>
+  );
+}
+
+// ---- PSA auction vs BIN ----
+
+const srcShort = (u?: CaptureUse) =>
+  !u ? "" : u.source === "band" ? "price band" : u.source === "channel" ? "all prices" : u.source === "peers" ? "peers" : u.source === "assumed" ? "assumed" : "no measure";
+
+function SaleCell({ b }: { b?: MarketBreakdown }) {
+  if (!b) return <td className="px-2 text-right text-gray-600">—</td>;
+  const u = b.capture;
+  return (
+    <>
+      <td className="px-2 text-right tabular-nums" title={captureSrc(u)}>
+        <div className="text-gray-200">{pct(u.ratio)} <span className="text-gray-500">= {usd(b.sale_cents)}</span></div>
+        <div className="text-[10px] text-gray-500">{u.lo !== u.hi ? `${pct(u.lo)}–${pct(u.hi)} · ` : ""}{u.n ? `${u.n} sales · ` : ""}{srcShort(u)}</div>
+      </td>
+      <MarketCell b={b} />
+    </>
+  );
+}
+
+function PsaDetail({ x }: { x: PsaCompareItem }) {
+  const h = x.history;
+  const l = x.live;
+  const all = x.live_auctions_all;
+  return (
+    <div className="grid gap-4 md:grid-cols-3 text-[11px] text-gray-400 py-1">
+      <div>
+        <div className="text-gray-300 mb-0.5">This card&apos;s PSA history (180 days)</div>
+        {!h ? <div className="text-gray-600">Card not in the catalog.</div> : (
+          <>
+            <div>Auction: {h.auction_sales} sales{h.auction_approx ? ` (${h.auction_approx} pre-close bids)` : ""}{h.auction_median_pct != null ? `, median ${pct(h.auction_median_pct)} of market` : ""}</div>
+            <div>Buy Now: {h.bin_sales} sales{h.bin_median_pct != null ? `, median ${pct(h.bin_median_pct)} of market` : ""}
+              {h.bin_median_days_to_sell != null ? `, ${h.bin_median_days_to_sell} days to sell (median of ${h.bin_days_n})` : ""}</div>
+            <div>Buy Now ended, no sale seen: {h.ended_no_sale}</div>
+          </>
+        )}
+      </div>
+      <div>
+        <div className="text-gray-300 mb-0.5">PSA live now {l?.partial && <span className="ml-1 px-1 rounded border border-amber-900 text-[10px] text-amber-300" title="PSA's last store scan was incomplete">partial</span>}</div>
+        {!l ? <div className="text-gray-600">—</div> : (
+          <>
+            <div>Buy Now: {l.bin_copies} {l.bin_copies === 1 ? "copy" : "copies"}{l.bin_lowest_cents != null ? `, lowest ${usd(l.bin_lowest_cents)}` : ""}
+              {l.bin_median_ask_pct != null ? `, median ask ${pct(l.bin_median_ask_pct)} of market` : ""}</div>
+            {l.bin.map((c, i) => (
+              <div key={i} className="pl-2 text-gray-500">
+                {c.url ? <a href={c.url} target="_blank" rel="noreferrer" className="hover:text-indigo-300">{usd(c.price_cents)}</a> : usd(c.price_cents)}
+                {c.ask_pct != null ? ` (${pct(c.ask_pct)})` : ""} · listed {fmtDays(c.days_listed, c.at_least)}
+              </div>
+            ))}
+            <div className="mt-0.5">Auctions: {l.auctions.length}</div>
+            {l.auctions.map((a, i) => (
+              <div key={i} className="pl-2 text-gray-500">
+                {a.url ? <a href={a.url} target="_blank" rel="noreferrer" className="hover:text-indigo-300">{usd(a.bid_cents)}</a> : usd(a.bid_cents)}
+                {` · ${a.bids} bids`}{a.ends_at ? ` · ends ${new Date(a.ends_at).toLocaleString()}` : ""}
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+      <div>
+        <div className="text-gray-300 mb-0.5">Live auctions, all sellers</div>
+        {!all ? <div className="text-gray-600">—</div> : !all.tracked ? <div>not tracked</div> : (
+          <div>{(all.ebay ?? 0) + (all.fanatics ?? 0)} copies at auction now (eBay {all.ebay ?? 0}, Fanatics {all.fanatics ?? 0})</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PsaLimits({ limits }: { limits?: string[] }) {
+  return (
+    <ul className="list-disc pl-4 text-[11px] text-gray-500 space-y-0.5">
+      {(limits?.length ? limits : PSA_LIMITS).map((t) => <li key={t}>{t}</li>)}
+    </ul>
+  );
+}
+
+function PsaTab() {
+  const [text, setText] = useState("");
+  const [premium, setPremium] = useState(loadPremium);
+  const [premiumText, setPremiumText] = useState(() => String(Math.round(loadPremium() * 1000) / 10));
+  const [res, setRes] = useState<PsaCompareResponse | null>(null);
+  const [lineErrors, setLineErrors] = useState<PsaLineError[]>([]);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState("");
+  const run = async () => {
+    const { items, errors } = parsePsaLines(text);
+    setLineErrors(errors);
+    if (items.length === 0) { setRes(null); return; }
+    setBusy(true); setErr("");
+    try { setRes(await psaCompare(items, premium)); } catch (e) { setErr(String(e)); } finally { setBusy(false); }
+  };
+  const onPremium = (v: string) => {
+    setPremiumText(v);
+    const f = parseFloat(v);
+    const p = Number.isFinite(f) ? Math.min(1, Math.max(0, f / 100)) : 0;
+    setPremium(p);
+    savePremium(p);
+  };
+  const t = useMemo(() => (res ? totals(res.items, premium) : null), [res, premium]);
+  const scan = res?.store_scan;
+  return (
+    <div className="space-y-2 text-xs">
+      <p className="text-gray-500">
+        For each PSA slab: what it should net in PSA Consignment&apos;s auctions and as a PSA Buy Now (the &ldquo;PSA Consignment (auction)&rdquo; and
+        &ldquo;(Buy Now)&rdquo; avenues: market × what PSA&apos;s sales of that format get, less PSA&apos;s fees), with the card&apos;s own PSA history and live copies.
+        One card per line, as in Sort a list: card key, PSA grade (psa-10, psa-9, …), and a market price to override ours.
+      </p>
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} placeholder={"sv3pt5-en-199 psa-10\nsv3pt5-en-199 psa-9 $150"}
+        className="w-full rounded border border-gray-700 bg-gray-900 p-2 font-mono text-gray-200" />
+      <div className="flex flex-wrap items-center gap-3 text-gray-400">
+        <Field label="Auction premium" hint="Pick Auction only when its net beats Buy Now's by at least this much (0 allowed). Saved in this browser.">
+          <span className="inline-flex items-center gap-0.5">
+            <input value={premiumText} inputMode="decimal" onChange={(e) => onPremium(e.target.value)}
+              className="w-12 rounded border border-gray-700 bg-gray-900 px-1 py-0.5 text-right text-gray-200" />%
+          </span>
+        </Field>
+        <button disabled={busy} onClick={run} className="px-2 py-1 rounded border border-indigo-800 text-indigo-200 hover:bg-indigo-950/60 disabled:opacity-40">{busy ? "Comparing…" : "Compare"}</button>
+        {scan && !scan.complete && (
+          <span className="px-1.5 rounded border border-amber-900 text-[10px] text-amber-300" title={`Last PSA store scan saw ${scan.seen.toLocaleString()} of ${scan.total.toLocaleString()} listings`}>
+            PSA live counts partial
+          </span>
+        )}
+      </div>
+      {err && <p className="text-red-400">{err}</p>}
+      {lineErrors.length > 0 && (
+        <ul className="text-rose-300 space-y-0.5">
+          {lineErrors.map((e) => <li key={e.line}>Line {e.line} &ldquo;{e.text}&rdquo;: {e.error}</li>)}
+        </ul>
+      )}
+      {res && t && (
+        <>
+          <table className="w-full">
+            <thead className="text-gray-500"><tr>
+              <th className="py-1 pr-2 text-left font-medium">Card</th>
+              <th className="px-2 text-right font-medium">Market</th>
+              <th className="px-2 text-right font-medium">Auction sells</th><th className="px-2 text-right font-medium">Auction net</th>
+              <th className="px-2 text-right font-medium">BIN sells</th><th className="px-2 text-right font-medium">BIN net</th>
+              <th className="px-2 text-left font-medium">Recommendation</th>
+            </tr></thead>
+            <tbody>
+              {res.items.map((x) => {
+                const p = x.auction && x.bin ? pick(x.auction.net_cents, x.bin.net_cents, premium) : null;
+                return (
+                  <Fragment key={x.item_id}>
+                    <tr className="border-t border-gray-800 cursor-pointer hover:bg-gray-900/60" onClick={() => setOpen(open === x.item_id ? "" : x.item_id)}>
+                      <td className="py-1 pr-2"><div className="text-gray-200">{x.name || x.display_key}</div>
+                        <div className="text-[10px] text-gray-500">{x.display_key} {x.grade_key}</div></td>
+                      <td className="px-2 text-right tabular-nums">{usd(x.market_cents)}<div className="text-[10px] text-gray-500">{x.market_source}</div></td>
+                      {x.error || x.market_cents == null ? (
+                        <td colSpan={5} className="px-2 text-rose-300">{x.reason || x.error}</td>
+                      ) : (
+                        <>
+                          <SaleCell b={x.auction} />
+                          <SaleCell b={x.bin} />
+                          <td className="px-2">
+                            {p ? (
+                              <>
+                                <div className={p.pick === "auction" ? "text-sky-300" : "text-emerald-300"}>{p.pick === "auction" ? "Auction" : "BIN"}</div>
+                                <div className="text-[10px] text-gray-500">auction {p.diff_cents >= 0 ? "+" : ""}{usd(p.diff_cents)}{x.bin && x.bin.net_cents > 0 ? ` (${p.diff_pct >= 0 ? "+" : ""}${pct(p.diff_pct)})` : ""}</div>
+                              </>
+                            ) : <span className="text-gray-500">{x.reason}</span>}
+                            {x.below_ask && <div className="mt-0.5 inline-block px-1 rounded border border-amber-900 text-[10px] text-amber-300">PSA BIN copies listed below this</div>}
+                          </td>
+                        </>
+                      )}
+                    </tr>
+                    {open === x.item_id && !x.error && x.market_cents != null && (
+                      <tr><td colSpan={7} className="pb-2 pl-4"><PsaDetail x={x} /></td></tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="flex flex-wrap gap-4 border-t border-gray-800 pt-2 text-gray-300">
+            <span className="text-sky-300">Auction: {t.auction.items} {t.auction.items === 1 ? "card" : "cards"} · {usd(t.auction.net_cents)}</span>
+            <span className="text-emerald-300">BIN: {t.bin.items} {t.bin.items === 1 ? "card" : "cards"} · {usd(t.bin.net_cents)}</span>
+            <span>Picks total {usd(t.auction.net_cents + t.bin.net_cents)}</span>
+            <span className="text-gray-500">All at auction {usd(t.all_auction_net_cents)} · all as BIN {usd(t.all_bin_net_cents)}</span>
+            {t.errors > 0 && <span className="text-rose-300">{t.errors} with errors (left out)</span>}
+          </div>
+          {res.note && <p className="text-[11px] text-gray-500">{res.note}</p>}
+        </>
+      )}
+      <PsaLimits limits={res?.limits} />
     </div>
   );
 }
@@ -527,7 +719,7 @@ function AvenuesTab() {
 }
 
 export default function SellAvenuesPage() {
-  const [tab, setTab] = useState<"compare" | "sort" | "avenues">("compare");
+  const [tab, setTab] = useState<"compare" | "sort" | "psa" | "avenues">("compare");
   return (
     <div className="space-y-4">
       <div>
@@ -538,13 +730,13 @@ export default function SellAvenuesPage() {
         </p>
       </div>
       <div className="flex gap-1 text-sm">
-        {(["compare", "sort", "avenues"] as const).map((t) => (
+        {(["compare", "sort", "psa", "avenues"] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)} className={`px-3 py-1 rounded ${tab === t ? "bg-gray-800 text-white" : "text-gray-400 hover:text-gray-200"}`}>
-            {{ compare: "Compare", sort: "Sort a list", avenues: "Avenues & terms" }[t]}
+            {{ compare: "Compare", sort: "Sort a list", psa: "PSA auction vs BIN", avenues: "Avenues & terms" }[t]}
           </button>
         ))}
       </div>
-      {tab === "compare" ? <CompareTab /> : tab === "sort" ? <SortTab /> : <AvenuesTab />}
+      {tab === "compare" ? <CompareTab /> : tab === "sort" ? <SortTab /> : tab === "psa" ? <PsaTab /> : <AvenuesTab />}
     </div>
   );
 }

@@ -99,6 +99,7 @@ export const SECTIONS: ArchSection[] = [
       { name: "Release curves", detail: "Price vs months since release by rarity tier, Pokémon / artist / trainer tier and scarcity, per grade: bottoms, low-risk windows, hold returns, post-hype appreciation and selloff risk." },
       { name: "Grading EV", detail: "Per grader and tier: sourcing, fee, shipping, money tied up, price drift over the turnaround, misses resold; break-even and target raw prices." },
       { name: "Strategy", detail: "Per card: invest / grade / flip / wait / pass, with the price lines to buy by. Shown on the card page, set tables and the watchlist." },
+      { name: "Sell channels", detail: "What graded cards sell for ÷ market by channel. Tracked eBay consigners are split into auction / Buy Now / type unknown (the sale's recorded format, else its listing's), with Buy Now liquidity from their store scans; each store scan records whether it was complete in app_settings (ebay_store_scans), and incomplete scans mark live counts partial." },
     ],
   },
   {
