@@ -2813,7 +2813,22 @@ export interface ChannelStats {
   net_basis?: string;
   by_fine_band?: { key: string; label: string; seller_ratio: ChannelDist; net_ratio?: ChannelDist }[] | null;
   by_card?: { display_key: string; name: string; sales: number; median_market_cents: number; median_seller_ratio: number; median_net_ratio?: number }[] | null;
+  // Tracked consigners: auction / Buy Now / type unknown rows nested under the combined row
+  format?: "auction" | "bin" | "unknown";
+  formats?: ChannelStats[];
+  bin_liquidity?: BinLiquidity; // on the Buy Now row
+  store_scan?: StoreScan; //       on the combined row
 }
+export interface LiquidityCell {
+  key: string; label?: string; live_copies: number; ask_ratio: ChannelDist | null; days_listed: ChannelDist | null;
+  days_to_sell: ChannelDist | null; ended_no_sale: number;
+}
+export interface BinLiquidity {
+  live_copies: number; ask_ratio: ChannelDist | null; days_listed: ChannelDist | null; listed_at_least: number;
+  days_to_sell: ChannelDist | null; days_to_sell_excluded: number; ended_no_sale: number; first_scan_at?: string; partial: boolean;
+  by_grade: LiquidityCell[] | null; by_price_band: LiquidityCell[] | null;
+}
+export interface StoreScan { at: string; complete: boolean; seen: number; total: number }
 export interface PayoutTier { up_to_cents?: number; pct: number; flat_cents?: number }
 export interface PayoutSchedule { graded: PayoutTier[]; sealed?: PayoutTier[]; listing_fee_cents?: number; source?: string; name?: string }
 export interface BestChannel {
@@ -2838,6 +2853,7 @@ export interface ChannelReport {
   sales_no_market: number;
   channels: ChannelStats[];
   tier_min_feedback: Record<string, number>;
+  limits?: string[];
 }
 
 export function fetchChannels(days = 180): Promise<ChannelReport> {
@@ -5105,6 +5121,36 @@ export function compareSellAvenues(category: AvenueCategory, prices: number[], m
   avenues: { key: string; name: string; kind: string; verified: boolean; payout_method?: string; capture_channel?: string;
     breakdowns?: AvenueBreakdown[]; market_breakdowns?: MarketBreakdown[] }[] }> {
   return adminFetch(`/v1/admin/sell-avenues/compare?category=${category}&prices=${prices.join(",")}&mode=${mode}${grade ? `&grade=${grade}` : ""}`);
+}
+
+// ---- PSA auction vs Buy Now (Sell avenues › PSA auction vs BIN) ----
+export interface PsaCompareLine { item_id: string; display_key: string; grade_key: string; market_cents?: number }
+export interface PsaHistory {
+  auction_sales: number; auction_approx: number; auction_median_pct?: number;
+  bin_sales: number; bin_median_pct?: number; bin_median_days_to_sell?: number; bin_days_n: number; ended_no_sale: number;
+}
+export interface PsaLive {
+  partial: boolean; bin: { price_cents: number; ask_pct?: number; days_listed: number; at_least: boolean; url?: string }[];
+  bin_copies: number; bin_lowest_cents?: number; bin_median_ask_pct?: number;
+  auctions: { bid_cents: number; bids: number; ends_at?: string; url?: string }[];
+}
+export interface PsaCompareItem {
+  item_id: string; display_key?: string; name?: string; grade_key?: string;
+  market_cents?: number; market_source?: string; market_as_of?: string;
+  auction?: MarketBreakdown; bin?: MarketBreakdown;
+  history?: PsaHistory; live?: PsaLive; live_auctions_all?: { tracked: boolean; ebay?: number; fanatics?: number };
+  pick?: "auction" | "bin"; diff_cents: number; diff_pct: number; below_ask: boolean; error?: string; reason?: string;
+}
+export interface PsaTotals {
+  auction: { items: number; net_cents: number }; bin: { items: number; net_cents: number };
+  all_auction_net_cents: number; all_bin_net_cents: number; errors: number;
+}
+export interface PsaCompareResponse {
+  as_of: string; days: number; premium_pct: number; items: PsaCompareItem[]; totals: PsaTotals;
+  store_scan?: StoreScan; limits?: string[]; note?: string; capture_at?: string;
+}
+export function psaCompare(items: PsaCompareLine[], premium_pct: number): Promise<PsaCompareResponse> {
+  return adminFetch("/v1/admin/sell-avenues/psa-compare", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items, premium_pct }) });
 }
 
 // ---- Outline check: confirm the pre-grader's lines on watchlist listing scans ----

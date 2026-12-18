@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
-import { fetchBestChannels, fetchChannels, fetchEbaySellers, saveEbaySeller, type ChannelKind, type ChannelReport, type ChannelStats, type EbaySellerRow } from "../lib/api";
+import { fetchBestChannels, fetchChannels, fetchEbaySellers, saveEbaySeller, type BinLiquidity, type ChannelDist, type ChannelKind, type ChannelReport, type ChannelStats, type EbaySellerRow, type LiquidityCell, type StoreScan } from "../lib/api";
+import { PSA_LIMITS } from "../lib/psaCompare";
 import { useSession } from "../lib/auth";
 import { Spinner, ErrorMsg } from "../components/Spinner";
 import RatioStrip, { StripAxis, fmtX } from "../components/RatioStrip";
@@ -17,7 +18,58 @@ const GRADE_LABEL: Record<string, string> = {
   "psa-10": "PSA 10", "psa-9": "PSA 9", "cgc-10": "CGC 10", "cgc-10-pristine": "CGC Pristine 10", "bgs-9.5": "BGS 9.5", "tag-10": "TAG 10", other: "Other grades",
 };
 
-function Row({ c }: { c: ChannelStats }) {
+const fmtD = (d?: ChannelDist | null) => (d ? `${Math.round(d.p50 * 10) / 10}d` : "–");
+const fmtP = (d?: ChannelDist | null) => (d ? `${Math.round(d.p50 * 100)}%` : "–");
+
+function PartialBadge({ scan }: { scan?: StoreScan }) {
+  const title = scan ? `Last store scan ${new Date(scan.at).toLocaleString()}: saw ${scan.seen.toLocaleString()} of ${scan.total.toLocaleString()} listings`
+    : "No store scan recorded yet: counts may be incomplete";
+  return <span className="ml-1.5 px-1 rounded border border-amber-900 text-[10px] text-amber-300" title={title}>partial</span>;
+}
+
+// A consigner's Buy Now liquidity: live copies, asks vs market, days listed,
+// days to sell, and listings that ended with no sale seen.
+function LiquidityLine({ l, scan }: { l: BinLiquidity; scan?: StoreScan }) {
+  return (
+    <div className="text-[11px] pl-4 tabular-nums text-gray-400">
+      {l.live_copies.toLocaleString()} live BIN copies
+      {l.partial && <PartialBadge scan={scan} />}
+      {l.ask_ratio && <> · ask {fmtX(l.ask_ratio.p50)} of market <span className="text-gray-500">({fmtX(l.ask_ratio.p25)}–{fmtX(l.ask_ratio.p75)})</span></>}
+      {l.days_listed && <> · listed {fmtD(l.days_listed)}{l.listed_at_least > 0 && <span className="text-gray-500" title="Up since the tracker's first scan of this seller: their real listing date is earlier"> ({l.listed_at_least.toLocaleString()} listed at least that)</span>}</>}
+      {" · "}{l.days_to_sell ? <>sells in {fmtD(l.days_to_sell)} <span className="text-gray-500">(n={l.days_to_sell.n})</span></> : "days to sell: no matched sales"}
+      {" · "}<span title="May be a sale we didn't capture, or a listing that was pulled">ended, no sale seen: {l.ended_no_sale.toLocaleString()}</span>
+    </div>
+  );
+}
+
+function LiquidityTable({ l }: { l: BinLiquidity }) {
+  const rows: (LiquidityCell & { group: string })[] = [
+    ...(l.by_price_band ?? []).map((x) => ({ ...x, group: "Price band" })),
+    ...(l.by_grade ?? []).map((x) => ({ ...x, group: "Grade", label: GRADE_LABEL[x.key] ?? x.key })),
+  ];
+  if (rows.length === 0) return null;
+  return (
+    <table className="text-[11px] tabular-nums">
+      <thead className="text-gray-500"><tr>
+        <th className="pr-3 text-left font-medium">Buy Now</th><th className="px-2 text-right font-medium">Live</th>
+        <th className="px-2 text-right font-medium">Ask ÷ market</th><th className="px-2 text-right font-medium">Days listed</th>
+        <th className="px-2 text-right font-medium">Days to sell</th><th className="px-2 text-right font-medium">Ended, no sale</th>
+      </tr></thead>
+      <tbody>{rows.map((x) => (
+        <tr key={x.group + x.key} className="text-gray-300">
+          <td className="pr-3"><span className="text-gray-600">{x.group}:</span> {x.label ?? x.key}</td>
+          <td className="px-2 text-right">{x.live_copies}</td>
+          <td className="px-2 text-right">{fmtP(x.ask_ratio)}</td>
+          <td className="px-2 text-right">{fmtD(x.days_listed)}</td>
+          <td className="px-2 text-right">{fmtD(x.days_to_sell)}{x.days_to_sell ? <span className="text-gray-600"> n={x.days_to_sell.n}</span> : null}</td>
+          <td className="px-2 text-right">{x.ended_no_sale}</td>
+        </tr>
+      ))}</tbody>
+    </table>
+  );
+}
+
+function Row({ c, sub, scan }: { c: ChannelStats; sub?: boolean; scan?: StoreScan }) {
   const [open, setOpen] = useState(false);
   const d = c.seller_ratio;
   // the seven price bands (sale and net spread) when present, else the four
@@ -29,8 +81,8 @@ function Row({ c }: { c: ChannelStats }) {
   ];
   return (
     <Fragment>
-      <tr className="border-t border-gray-800 hover:bg-gray-900/60 cursor-pointer" onClick={() => setOpen(!open)}>
-        <td className="py-2 pr-3 align-middle">
+      <tr className={`border-t ${sub ? "border-gray-900 bg-gray-950/30" : "border-gray-800"} hover:bg-gray-900/60 cursor-pointer`} onClick={() => setOpen(!open)}>
+        <td className={`py-2 pr-3 align-middle ${sub ? "pl-5" : ""}`}>
           <div className="text-sm text-gray-100 flex items-center gap-1.5">
             <span className={`text-gray-600 text-[10px] transition-transform ${open ? "rotate-90" : ""}`}>▸</span>
             {c.label}
@@ -44,6 +96,7 @@ function Row({ c }: { c: ChannelStats }) {
             {c.net_ratio ? <span className="text-emerald-300">you net {fmtX(c.net_ratio.p50)} <span className="text-gray-500">({fmtX(c.net_ratio.p25)}–{fmtX(c.net_ratio.p75)})</span></span>
               : c.kind === "consigner" ? <span className="text-amber-400/80">payout schedule not entered: net unknown</span> : null}
           </div>
+          {c.bin_liquidity && <LiquidityLine l={c.bin_liquidity} scan={scan} />}
         </td>
         <td className="py-2 px-2 w-[45%] min-w-[11rem]"><RatioStrip d={d} approx={c.approx > 0 && c.approx === c.sales} title={c.label} /></td>
         <td className="py-2 pl-3 text-right tabular-nums text-sm text-gray-100 whitespace-nowrap">{d ? fmtX(d.p50) : "–"}</td>
@@ -65,6 +118,9 @@ function Row({ c }: { c: ChannelStats }) {
           <td className="py-1 pl-3 text-right tabular-nums text-[11px] text-gray-600 hidden md:table-cell">{fmtX(x.seller_ratio.p10)}–{fmtX(x.seller_ratio.p90)}</td>
         </tr>
       ))}
+      {open && c.bin_liquidity && (
+        <tr className="bg-gray-950/40"><td colSpan={5} className="py-2 pl-8 pr-3"><LiquidityTable l={c.bin_liquidity} /></td></tr>
+      )}
       {open && (c.by_card?.length ?? 0) > 0 && (
         <tr className="bg-gray-950/40">
           <td colSpan={5} className="py-2 pl-8 pr-3">
@@ -80,6 +136,7 @@ function Row({ c }: { c: ChannelStats }) {
           </td>
         </tr>
       )}
+      {c.formats?.map((f) => <Row key={f.channel} c={f} sub scan={c.store_scan} />)}
     </Fragment>
   );
 }
@@ -326,6 +383,13 @@ export default function ChannelsPage() {
             <p className="text-gray-500">
               Seller-side, before each channel's fees. eBay sellers we know come from listings we scanned, so consigner lines grow as their auctions close.
             </p>
+            <p className="text-gray-500">
+              Each tracked consigner is also split into auction, Buy Now and type unknown: a sale's recorded format, else the format of its eBay listing
+              the tracker saw before the sale. Pre-close bids count as auction. Limits:
+            </p>
+            <ul className="list-disc pl-4 text-gray-500 space-y-0.5">
+              {(rep.limits?.length ? rep.limits : PSA_LIMITS).map((t) => <li key={t}>{t}</li>)}
+            </ul>
           </section>
 
           {session && (
