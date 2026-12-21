@@ -50,6 +50,7 @@ export interface Columns {
   toggle: (id: string) => void;
   moveTo: (id: string, index: number) => void;
   reset: () => void;
+  setVisible: (ids: string[]) => void; // show exactly these, in this order (a preset)
 }
 
 export function useColumns(key: string, all: ColMeta[], defaults: string[]): Columns {
@@ -89,5 +90,10 @@ export function useColumns(key: string, all: ColMeta[], defaults: string[]): Col
     customized: saved != null,
     toggle, moveTo,
     reset: () => save(null),
+    setVisible: (want: string[]) => {
+      const shown = want.filter((i) => ids.includes(i));
+      const rest = order.filter((i) => !shown.includes(i));
+      save({ order: [...shown, ...rest], hidden: rest.filter((i) => !locked.has(i)) });
+    },
   };
 }

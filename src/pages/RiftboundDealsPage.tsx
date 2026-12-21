@@ -12,6 +12,7 @@ import { EvCell, RatesPanel } from "./RiftboundSetPage";
 import GradeOddsBadge from "../components/GradeOddsBadge";
 import { CheckCentering } from "../components/CheckCentering";
 import { CheckAll } from "../components/BoardTools";
+import BoardAge from "../components/BoardAge";
 
 // Riftbound deals: live eBay and Fanatics listings of tracked or watched
 // Riftbound cards (eBay Buy Nows of tracked cards every few days; auctions
@@ -193,6 +194,7 @@ export default function RiftboundDealsPage() {
     <div className="max-w-7xl mx-auto space-y-4">
       <header className="space-y-1">
         <h1 className="text-xl font-semibold text-white">Riftbound deals</h1>
+        <BoardAge path={signedIn ? "/v1/admin/riftbound/listings" : "/v1/riftbound/listings"} />
         <p className="text-sm text-gray-400">
           Live eBay and Fanatics listings of tracked and watched Riftbound cards. Auctions show the current bid: the max is what to
           bid up to. EV uses the assumed gem rates below. Check centering sends a copy&apos;s photos to the pre-grader; Riftbound

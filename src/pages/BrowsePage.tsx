@@ -4,6 +4,7 @@ import { fetchSetWindows, fetchTrackedSets, type BrowseSet, type SetWindows } fr
 import { TileTiming } from "../components/BuyWindows";
 import { Spinner, ErrorMsg } from "../components/Spinner";
 import { ago, isStale, shortDate } from "../lib/freshness";
+import SetFreshness from "../components/SetFreshness";
 
 const LANGS = [
   { key: "en", label: "English" },
@@ -54,6 +55,7 @@ function SetTile({ s, win }: { s: BrowseSet; win?: SetWindows }) {
         `PriceCharting: ${s.pricecharting_at ? `${shortDate(s.pricecharting_at)} (${ago(s.pricecharting_at)})` : "never"}`,
         `Fanatics: ${s.fanatics_at ? `${shortDate(s.fanatics_at)} (${ago(s.fanatics_at)})` : "never"}`,
         `PSA gem rate: ${s.psa_pop_at ? `${shortDate(s.psa_pop_at)} (${ago(s.psa_pop_at)})` : "never"}`,
+        `CGC gem rate: ${s.cgc_pop_at ? `${shortDate(s.cgc_pop_at)} (${ago(s.cgc_pop_at)})` : "never"}`,
       ].join("\n")}
     >
       <div className="h-28 flex items-center justify-center bg-gradient-to-br from-gray-800/60 to-gray-900 overflow-hidden">
@@ -100,6 +102,7 @@ export default function BrowsePage() {
   const [params, setParams] = useSearchParams();
   const lang = (["ja", "zh"].includes(params.get("lang") ?? "") ? params.get("lang") : "en") as "en" | "ja" | "zh";
   const showAll = params.get("all") === "1";
+  const view = params.get("view") === "freshness" ? "freshness" : "sets";
 
   useEffect(() => {
     setSets(null);
@@ -158,9 +161,17 @@ export default function BrowsePage() {
         ))}
       </div>
 
+      <div className="inline-flex rounded border border-gray-700 overflow-hidden text-sm mb-4" role="group" aria-label="Sets view">
+        {([["sets", "Sets"], ["freshness", "Data freshness"]] as const).map(([k, l]) => (
+          <button key={k} onClick={() => setParam("view", k === "sets" ? null : k)} aria-pressed={view === k}
+            className={`px-3 py-1 ${view === k ? "bg-indigo-700 text-white" : "bg-gray-900 text-gray-400 hover:text-gray-200"}`}>{l}</button>
+        ))}
+      </div>
+
       {error && <ErrorMsg msg={error} />}
       {!sets && !error && <Spinner />}
 
+      {view === "freshness" ? (sets && <SetFreshness sets={sets} lang={lang} />) : (
       <div className="space-y-8">
         {eras.map((era) => (
           <section key={era.id}>
@@ -179,6 +190,7 @@ export default function BrowsePage() {
         ))}
         {sets && eras.length === 0 && <p className="text-sm text-gray-500">No tracked sets in this language yet.</p>}
       </div>
+      )}
     </div>
   );
 }

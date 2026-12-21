@@ -2,7 +2,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { OutlineGrid, OutlineLaunch, OutlineRun } from "../components/OutlineCheck";
 import { outlineRunDone, type OutlineOrder } from "../lib/api";
 import { Link, useSearchParams } from "react-router-dom";
-import { BUY_TARGETS, clearHitReview, fetchWatchlist, putTargets, reviewHit, setHunting, unwatchCard, type BuyTarget, type HitReason, type PlaySummary, type TargetHit, type WatchItem, type WatchIntent, type WatchTarget } from "../lib/api";
+import { BUY_TARGETS, clearHitReview, fetchWatchlist, putTargets, reviewHit, setHunting, setWatchTier, unwatchCard, type BuyTarget, type HitReason, type PlaySummary, type TargetHit, type Tiering, type WatchItem, type WatchIntent, type WatchTarget, type WatchTier } from "../lib/api";
+import { TIER_HINT, TIER_KEYS, WATCH_TIERS, sortByTier, sortByValue, tierCounts, tierKeyOf, tierMatches, type TierKey } from "../lib/tiers";
 import { useSession } from "../lib/auth";
 import { STANCE } from "../components/BuyingGuide";
 import { CardPrepButtons, PresetBar, TARGET_LABEL, TargetEditor, usePresets } from "../components/WatchTargets";
@@ -27,6 +28,7 @@ import BoughtToGrade from "../components/BoughtToGrade";
 import HuntingBoard from "../components/HuntingBoard";
 import { useColumns } from "../lib/useColumns";
 import ColumnPicker from "../components/ColumnPicker";
+import BoardAge from "../components/BoardAge";
 
 const usd = (c?: number | null) => (c == null ? "—" : `$${(c / 100).toFixed(2)}`);
 const INTENT_LABEL: Record<WatchIntent, string> = { grade: "Grade", invest: "Invest", flip: "Flip", watch: "Watch" };
@@ -79,7 +81,8 @@ function ToLow({ p }: { p?: PlaySummary }) {
 
 // Tabs: one per buy target, each with the columns that decide it.
 type Tab = BuyTarget | "" | "none";
-type ColId = "play" | "raw" | "low" | "to_low" | "grade_le" | "be" | "be_psa" | "be_cgc" | "psa10" | "cgc10" | "bid10" | "held10" | "held_raw" | "held_grade" | "score_psa" | "score_cgc";
+type ColId = "play" | "raw" | "low" | "to_low" | "grade_le" | "be" | "be_psa" | "be_cgc" | "psa10" | "cgc10" | "bid10" | "held10" | "held_raw" | "held_grade" | "score_psa" | "score_cgc"
+  | "cost" | "profit10" | "result9" | "psa_gem" | "cgc_rates" | "psa_ev" | "cgc_ev" | "p10_at_sale";
 const COLS: Record<ColId, { label: string; title?: string }> = {
   play: { label: "Play" },
   raw: { label: "Raw now", title: "Raw market price, and where it sits vs its release price and expected low" },
@@ -97,6 +100,33 @@ const COLS: Record<ColId, { label: string; title?: string }> = {
   score_cgc: { label: "CGC score", title: "The same for CGC, Pristine 10s counted" },
   held_raw: { label: "Raw held/yr", title: "A raw copy's projected yearly return held two years, after fees (tier curve + its own trend)" },
   held_grade: { label: "Gradable held/yr", title: "Grade later: a gradable raw copy bought today, held two years as raw, then graded at PSA once 10s have appreciated (PSA 10 tier curve), or sold raw if that nets more. Yearly on today's cost, after grading fees, shipping and the selling fee. Hover a value for the working" },
+  cost: { label: "Cost to grade", title: "Raw + PSA grading fee + shipping for one copy (fees from Settings)" },
+  profit10: { label: "Profit PSA 10", title: "A PSA 10 sold after the selling fee, minus the cost to grade" },
+  result9: { label: "PSA 9 result", title: "A PSA 9 sold after the selling fee, minus the cost to grade: the gain or loss if it comes back a 9" },
+  psa_gem: { label: "PSA gem", title: "Share of PSA copies graded 10" },
+  cgc_rates: { label: "CGC 10 / Pristine", title: "Share of CGC copies at any 10, and at Pristine 10" },
+  psa_ev: { label: "PSA EV", title: "Expected profit from grading one raw copy with PSA, after fees (the set page's Grading (PSA) formula)" },
+  cgc_ev: { label: "CGC EV", title: "Expected profit from grading one raw copy with CGC, after fees; Pristine 10s at their own price" },
+  p10_at_sale: { label: "PSA 10 at sale", title: "The PSA 10 price on its release curve by the time a copy bought today is graded and sold" },
+};
+// "Tiering": the numbers to pick a tier by, in one click.
+const TIERING_COLS: ColId[] = ["raw", "cost", "profit10", "result9", "psa_gem", "cgc_rates", "psa_ev", "cgc_ev", "low", "p10_at_sale"];
+// Columns a click on the header sorts by (highest first, again for lowest).
+const SORT_VALUE: Partial<Record<ColId, (it: WatchItem) => number | null | undefined>> = {
+  raw: (it) => it.tiering?.raw_cents ?? it.play?.raw_cents,
+  low: (it) => it.play?.exp_bottom_cents ?? it.play?.bottom_cents,
+  psa10: (it) => it.psa10_cents,
+  cgc10: (it) => it.cgc10_cents,
+  score_psa: (it) => it.score_grade_psa,
+  score_cgc: (it) => it.score_grade_cgc,
+  cost: (it) => it.tiering?.cost_cents,
+  profit10: (it) => it.tiering?.profit10_cents,
+  result9: (it) => it.tiering?.result9_cents,
+  psa_gem: (it) => it.tiering?.psa_gem_rate,
+  cgc_rates: (it) => it.tiering?.cgc10_rate,
+  psa_ev: (it) => it.tiering?.psa_ev_cents,
+  cgc_ev: (it) => it.tiering?.cgc_ev_cents,
+  p10_at_sale: (it) => it.tiering?.psa10_at_sale_cents,
 };
 const COL_META = (Object.keys(COLS) as ColId[]).map((id) => ({ id, label: COLS[id].label, title: COLS[id].title }));
 const TAB_COLS: Record<Tab, ColId[]> = {
@@ -119,7 +149,7 @@ const scoreBy = (it: WatchItem, by: "best" | "psa" | "cgc") =>
 function ScoreCell({ s }: { s?: number }) {
   if (s == null) return <span className="text-gray-600">—</span>;
   const cls = s >= 70 ? "bg-green-900/60 text-green-300" : s >= 50 ? "bg-amber-900/50 text-amber-300" : "bg-gray-800 text-gray-400";
-  return <span className={`inline-block min-w-[2.75rem] text-center px-1 rounded font-mono font-semibold ${cls}`}>{tierOf(s)} {s}</span>;
+  return <span title="Automatic grading score (0-100), not your own tier" className={`inline-block min-w-[2.75rem] text-center px-1 rounded font-mono font-semibold ${cls}`}>{tierOf(s)} {s}</span>;
 }
 const TAB_KEY = "watchlist.tab";
 const loadTab = (): Tab => {
@@ -155,6 +185,32 @@ function GradeLaterCell({ p }: { p?: PlaySummary }) {
 }
 
 const yearly = (v?: number) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%`);
+
+// Tiering cells: "—" when it can't be worked out, the working on hover.
+const sUsd = (c?: number | null) => (c == null ? "—" : `${c > 0 ? "+" : c < 0 ? "−" : ""}$${(Math.abs(c) / 100).toFixed(2)}`);
+const rate = (v?: number | null) => (v == null ? "—" : `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`);
+const feeTxt = (t: Tiering) => `${Math.round(t.sell_fee_pct * 1000) / 10}%`;
+
+function tieringTip(c: ColId, t?: Tiering): string | undefined {
+  if (!t) return undefined;
+  const cost = t.cost_cents != null ? `cost ${usd(t.cost_cents)} = raw ${usd(t.raw_cents)} + PSA fee ${usd(t.psa_fee_cents)} + shipping ${usd(t.psa_ship_cents)}` : "no raw price or PSA fee";
+  switch (c) {
+    case "cost": return cost;
+    case "profit10": return `PSA 10 ${usd(t.psa10_cents)} × (1 − ${feeTxt(t)} selling fee) − ${cost}`;
+    case "result9": return `PSA 9 ${usd(t.psa9_cents)} × (1 − ${feeTxt(t)} selling fee) − ${cost}`;
+    case "psa_gem": return t.psa_gem_rate == null ? "No PSA population" : `PSA 10s ${rate(t.psa_gem_rate)} of graded copies${t.psa9_rate != null ? ` · 9s ${rate(t.psa9_rate)}` : ""}`;
+    case "cgc_rates": return t.cgc10_rate == null ? "No CGC population" : `Any CGC 10 ${rate(t.cgc10_rate)} · Pristine ${rate(t.pristine_rate)}`;
+    case "psa_ev": return t.psa_ev_cents == null ? "Needs the raw and PSA 10 prices and the PSA gem rate"
+      : `(${rate(t.psa_gem_rate)} × PSA 10 ${usd(t.psa10_cents)} + ${rate(t.psa9_rate ?? 0)} × PSA 9 ${usd(t.psa9_cents)} + the rest at raw ${usd(t.raw_cents)}) × (1 − ${feeTxt(t)}) − ${cost}`;
+    case "cgc_ev": return t.cgc_ev_cents == null ? "Needs the raw and CGC 10 prices and the CGC population"
+      : `(Pristine ${rate(t.pristine_rate)} × ${usd(t.pristine_cents ?? t.cgc10_cents)} + other 10s × CGC 10 ${usd(t.cgc10_cents)} + the rest at raw) × (1 − ${feeTxt(t)}) − cost ${usd(t.cgc_cost_cents)} (raw + CGC fee ${usd(t.cgc_fee_cents)} + shipping ${usd(t.cgc_ship_cents)})`;
+    case "p10_at_sale": return t.psa10_at_sale_cents == null ? "No release curve for this card"
+      : `PSA 10 ${usd(t.psa10_cents)} moved ${t.ten_drift != null ? `${t.ten_drift > 0 ? "+" : ""}${Math.round(t.ten_drift * 100)}%` : ""} on its release curve over ${t.sale_days} days (PSA turnaround + selling)`;
+  }
+  return undefined;
+}
+
+const signCls = (v?: number | null) => (v == null ? "text-gray-600" : v > 0 ? "text-green-400" : v < 0 ? "text-red-400" : "text-gray-200");
 
 function cell(c: ColId, it: WatchItem, p: PlaySummary | undefined) {
   const over = (be?: number) => p?.raw_cents != null && be != null && p.raw_cents >= be;
@@ -192,8 +248,64 @@ function cell(c: ColId, it: WatchItem, p: PlaySummary | undefined) {
     case "held10": return <td key={c} className="py-1.5 pr-2 text-right">{yearly(p?.projection)}</td>;
     case "held_raw": return <td key={c} className="py-1.5 pr-2 text-right">{yearly(p?.projection_raw)}</td>;
     case "held_grade": return <td key={c} className="py-1.5 pr-2 text-right"><GradeLaterCell p={p} /></td>;
+    case "cost": return <td key={c} className="py-1.5 pr-2 text-right" title={tieringTip(c, it.tiering)}>{usd(it.tiering?.cost_cents)}</td>;
+    case "profit10": return <td key={c} className={`py-1.5 pr-2 text-right ${signCls(it.tiering?.profit10_cents)}`} title={tieringTip(c, it.tiering)}>{sUsd(it.tiering?.profit10_cents)}</td>;
+    case "result9": return <td key={c} className={`py-1.5 pr-2 text-right ${signCls(it.tiering?.result9_cents)}`} title={tieringTip(c, it.tiering)}>{sUsd(it.tiering?.result9_cents)}</td>;
+    case "psa_gem": return <td key={c} className="py-1.5 pr-2 text-right" title={tieringTip(c, it.tiering)}>{rate(it.tiering?.psa_gem_rate)}</td>;
+    case "cgc_rates": return (
+      <td key={c} className="py-1.5 pr-2 text-right" title={tieringTip(c, it.tiering)}>
+        {rate(it.tiering?.cgc10_rate)}
+        {it.tiering?.cgc10_rate != null && <div className="text-[10px] text-gray-500">P {rate(it.tiering?.pristine_rate)}</div>}
+      </td>
+    );
+    case "psa_ev": return (
+      <td key={c} className={`py-1.5 pr-2 text-right ${signCls(it.tiering?.psa_ev_cents)}`} title={tieringTip(c, it.tiering)}>
+        {sUsd(it.tiering?.psa_ev_cents)}
+        {it.tiering?.psa_roi != null && <div className="text-[10px] text-gray-500">{yearly(it.tiering.psa_roi)}</div>}
+      </td>
+    );
+    case "cgc_ev": return (
+      <td key={c} className={`py-1.5 pr-2 text-right ${signCls(it.tiering?.cgc_ev_cents)}`} title={tieringTip(c, it.tiering)}>
+        {sUsd(it.tiering?.cgc_ev_cents)}
+        {it.tiering?.cgc_roi != null && <div className="text-[10px] text-gray-500">{yearly(it.tiering.cgc_roi)}</div>}
+      </td>
+    );
+    case "p10_at_sale": return <td key={c} className="py-1.5 pr-2 text-right" title={tieringTip(c, it.tiering)}>{usd(it.tiering?.psa10_at_sale_cents)}</td>;
   }
 }
+
+// Phil's own tier for a card: S–D or none. Labelled "Tier" so it's never
+// confused with the automatic grading score.
+const TIER_CLS: Record<WatchTier, string> = {
+  S: "bg-fuchsia-900/60 text-fuchsia-200 border-fuchsia-700/60",
+  A: "bg-emerald-900/50 text-emerald-200 border-emerald-700/60",
+  B: "bg-sky-900/50 text-sky-200 border-sky-700/60",
+  C: "bg-amber-900/40 text-amber-200 border-amber-700/60",
+  D: "bg-gray-800 text-gray-300 border-gray-600",
+};
+
+function TierSelect({ tier, onChange, disabled }: { tier?: WatchTier | null; onChange: (t: WatchTier | null) => void; disabled?: boolean }) {
+  const t = tier ?? null;
+  return (
+    <label className="inline-flex items-center gap-1 text-[11px] text-gray-500 print:hidden" title="Your own tier (S best … D), separate from the automatic grading score">
+      Tier
+      <select value={t ?? ""} disabled={disabled} onChange={(e) => onChange((e.target.value || null) as WatchTier | null)}
+        className={`rounded border px-1 py-0 text-[11px] font-semibold ${t ? TIER_CLS[t] : "bg-gray-950 border-gray-700 text-gray-400"}`}>
+        <option value="">none</option>
+        {WATCH_TIERS.map((x) => <option key={x} value={x}>{x}</option>)}
+      </select>
+    </label>
+  );
+}
+
+const ORDER_KEY = "watchlist.order";
+const loadOrder = (): "tier" | "set" => {
+  try {
+    return localStorage.getItem(ORDER_KEY) === "set" ? "set" : "tier";
+  } catch {
+    return "tier";
+  }
+};
 
 // The buy list, by set: each card's buy targets, and (click the row) the
 // live listings under them, which can be set aside with a reason or noted.
@@ -227,6 +339,11 @@ function WatchCards() {
   const [bulkRunning, setBulkRunning] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<string | null>(null);
   const [bulkResult, setBulkResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [order, setOrderState] = useState<"tier" | "set">(loadOrder);
+  const [tierPick, setTierPick] = useState<Set<TierKey>>(new Set());
+  const [sortCol, setSortCol] = useState<{ id: ColId; dir: "desc" | "asc" } | null>(null);
+  const [tierErr, setTierErr] = useState<{ key: string; msg: string } | null>(null);
+  const [bulkTier, setBulkTier] = useState<WatchTier | "">("");
 
   const load = useCallback(() => {
     fetchWatchlist(false, showPassed).then((r) => { setItems(r.items); setHidden(new Set()); }).catch((e: Error) => setError(e.message));
@@ -274,7 +391,7 @@ function WatchCards() {
     return ts;
   }, [target, preset, unpricedOnly]);
 
-  const filtered = useMemo(() => {
+  const preTier = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return (items ?? []).filter((it) => {
       if (intent && it.intent !== intent) return false;
@@ -289,16 +406,26 @@ function WatchCards() {
       return true;
     });
   }, [items, intent, setCode, q, target, preset, unpricedOnly, onlyHits, shownTargets, filters, hidden, tier, tierBy]);
+  // Tier counts under the other filters; the tier chips then narrow it.
+  const counts = useMemo(() => tierCounts(preTier), [preTier]);
+  const filtered = useMemo(() => preTier.filter((it) => tierMatches(it.tier, tierPick)), [preTier, tierPick]);
 
+  // By tier (default): S…D then none across every set, by set inside a
+  // tier. By set: today's grouping. A clicked column sorts the list (by
+  // set: inside each set), missing values last.
   const bySet = useMemo(() => {
+    const get = sortCol ? SORT_VALUE[sortCol.id] : undefined;
+    const sorted = get ? sortByValue(filtered, get, sortCol!.dir) : order === "tier" ? sortByTier(filtered) : filtered;
     const m = new Map<string, { name: string; code: string; items: WatchItem[] }>();
-    for (const it of filtered) {
-      const g = m.get(it.set_code) ?? { name: it.set_name, code: it.set_code, items: [] };
+    for (const it of sorted) {
+      const k = order === "set" ? it.set_code : get ? "all" : tierKeyOf(it.tier);
+      const name = order === "set" ? it.set_name : get ? "Every set" : k === "none" ? "No tier" : `Tier ${k}`;
+      const g = m.get(k) ?? { name, code: order === "set" ? it.set_code : "", items: [] };
       g.items.push(it);
-      m.set(it.set_code, g);
+      m.set(k, g);
     }
     return [...m.values()];
-  }, [filtered]);
+  }, [filtered, order, sortCol]);
 
   // Each shown card's listings under the filters (set-aside ones too with
   // Show set-aside), and the live ones not set aside, for counts and Best hits.
@@ -368,6 +495,57 @@ function WatchCards() {
       localStorage.setItem(TAB_KEY, t);
     } catch {
       // not remembered; fine
+    }
+  };
+
+  const setOrder = (o: "tier" | "set") => {
+    setOrderState(o);
+    try {
+      localStorage.setItem(ORDER_KEY, o);
+    } catch {
+      // not remembered; fine
+    }
+  };
+
+  const sortBy = (id: ColId) => {
+    if (!SORT_VALUE[id]) return;
+    setSortCol((cur) => (cur?.id !== id ? { id, dir: "desc" } : cur.dir === "desc" ? { id, dir: "asc" } : null));
+  };
+
+  // A card's tier shows at once; a failed save puts the old one back with the error.
+  const changeTier = async (it: WatchItem, t: WatchTier | null) => {
+    const before = it.tier ?? null;
+    const put = (v: WatchTier | null) => setItems((list) => list?.map((x) => (x.display_key === it.display_key ? { ...x, tier: v } : x)) ?? list);
+    put(t);
+    setTierErr(null);
+    try {
+      const r = await setWatchTier([it.display_key], t);
+      if (r.failed.length) throw new Error("not on the watchlist any more");
+    } catch (e) {
+      put(before);
+      setTierErr({ key: it.display_key, msg: `Tier not saved: ${(e as Error).message}` });
+    }
+  };
+
+  // Set (or clear) the tier on every selected card in one save; failures named.
+  const applyBulkTier = async () => {
+    const list = [...picked];
+    const t = bulkTier || null;
+    if (list.length === 0) return;
+    setBulkRunning(true);
+    setBulkResult(null);
+    const name = (k: string) => items?.find((it) => it.display_key === k)?.name ?? k;
+    try {
+      const r = await setWatchTier(list, t);
+      const failed = new Set(r.failed);
+      setItems((cur) => cur?.map((x) => (picked.has(x.display_key) && !failed.has(x.display_key) ? { ...x, tier: t } : x)) ?? cur);
+      setBulkResult(failed.size === 0
+        ? { ok: true, text: `${t ? `Tier ${t} set on` : "Tier cleared on"} ${list.length}` }
+        : { ok: false, text: `Tier set on ${list.length - failed.size}; ${failed.size} failed: ${[...failed].map(name).join(", ")}` });
+    } catch (e) {
+      setBulkResult({ ok: false, text: `Tier not saved on ${list.length}: ${list.map(name).join(", ")} (${(e as Error).message})` });
+    } finally {
+      setBulkRunning(false);
     }
   };
 
@@ -485,8 +663,8 @@ function WatchCards() {
         <label className="flex items-center gap-1 text-sm text-gray-300">
           <input type="checkbox" className="accent-indigo-500" checked={onlyHits} onChange={(e) => setOnlyHits(e.target.checked)} /> Only cards with hits
         </label>
-        <span className="flex items-center gap-1 text-sm text-gray-300" title="Buy-raw-to-grade score tier: A 70+, B 50-69, C under 50">
-          Grading tier
+        <span className="flex items-center gap-1 text-sm text-gray-300" title="Automatic buy-raw-to-grade score band: A 70+, B 50-69, C under 50. Not your own tier">
+          Grading score
           <select value={tier} onChange={(e) => setTier(e.target.value as TierFilter)} className={sel}>
             <option value="">Any</option>
             <option value="A">A (70+)</option>
@@ -502,6 +680,29 @@ function WatchCards() {
         <label className="flex items-center gap-1 text-sm text-gray-300" title="Only strategies with no price rule (they never hit)">
           <input type="checkbox" className="accent-indigo-500" checked={unpricedOnly} onChange={(e) => setUnpricedOnly(e.target.checked)} /> Without a price
         </label>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-sm print:hidden">
+        <span className="text-gray-400" title="Your own tier per card: S best … D">Tier</span>
+        {TIER_KEYS.map((k) => {
+          const on = tierPick.has(k);
+          return (
+            <button key={k} aria-pressed={on} title={k === "none" ? "Cards without a tier" : TIER_HINT[k]}
+              onClick={() => setTierPick((cur) => { const n = new Set(cur); if (n.has(k)) n.delete(k); else n.add(k); return n; })}
+              className={`px-2 py-0.5 rounded border text-xs ${on ? (k === "none" ? "border-indigo-500 bg-indigo-900/40 text-white" : TIER_CLS[k]) : "border-gray-700 text-gray-400 hover:text-gray-200"}`}>
+              {k === "none" ? "No tier" : k} <span className="text-gray-500">{counts[k]}</span>
+            </button>
+          );
+        })}
+        {tierPick.size > 0 && <button onClick={() => setTierPick(new Set())} className="text-xs text-gray-500 hover:text-gray-300">clear</button>}
+        <span className="ml-3 text-gray-400">Order</span>
+        <Seg value={order} onChange={(o) => { setOrder(o); setSortCol(null); }} options={[["tier", "By tier"], ["set", "By set"]]} />
+        {sortCol && (
+          <span className="text-xs text-gray-400">sorted by {COLS[sortCol.id].label} {sortCol.dir === "desc" ? "↓" : "↑"}{" "}
+            <button onClick={() => setSortCol(null)} className="text-indigo-300 hover:text-indigo-200">clear</button></span>
+        )}
+        <button onClick={() => colState.setVisible(TIERING_COLS)} title="Show the columns to choose a tier by: raw, cost to grade, profit on a 10, result on a 9, gem rates, EVs, expected low and PSA 10 at sale"
+          className="ml-auto px-2 py-0.5 rounded border border-gray-700 text-xs text-gray-300 hover:text-white hover:border-indigo-500">Tiering columns</button>
       </div>
 
       <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -525,6 +726,16 @@ function WatchCards() {
       <PresetBar keys={[...picked]} onClear={() => setPicked(new Set())} onApplied={load}
         extra={
           <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1">
+              <select value={bulkTier} onChange={(e) => setBulkTier(e.target.value as WatchTier | "")} className="bg-gray-950 border border-gray-700 rounded px-1 py-0.5 text-xs text-gray-200" title="Your own tier for the selected cards">
+                <option value="">No tier</option>
+                {WATCH_TIERS.map((x) => <option key={x} value={x}>Tier {x}</option>)}
+              </select>
+              <button disabled={picked.size === 0 || bulkRunning} onClick={applyBulkTier}
+                className="text-xs px-2 py-1 rounded bg-indigo-700/70 text-indigo-100 hover:bg-indigo-700 border border-indigo-600/50 disabled:opacity-40 disabled:cursor-default">
+                {bulkTier ? `Set tier ${bulkTier} on ${picked.size}` : `Clear tier on ${picked.size}`}
+              </button>
+            </span>
             <button
               disabled={picked.size === 0 || bulkRunning}
               onClick={() => runBulk("Removing", "Removed", "Their strategies are removed too.", unwatchCard)}
@@ -596,7 +807,8 @@ function WatchCards() {
       {bySet.map((g) => (
         <section key={g.code} className="rounded-lg border border-gray-800 bg-gray-900 p-3 break-inside-avoid print:border-gray-300 print:bg-white">
           <h2 className="text-sm font-semibold text-gray-100 print:text-black mb-2">
-            {g.name} <span className="text-gray-500 font-mono text-xs">{g.code.replace(/^jp-/, "JP ").replace(/^cn-/, "CN ").toUpperCase()}</span>
+            {g.name} {g.code ? <span className="text-gray-500 font-mono text-xs">{g.code.replace(/^jp-/, "JP ").replace(/^cn-/, "CN ").toUpperCase()}</span>
+              : <span className="text-gray-500 font-normal text-xs">{g.items.length} card{g.items.length === 1 ? "" : "s"}</span>}
           </h2>
           <div className="overflow-x-auto lg:overflow-visible">
           <table className="w-full text-xs tabular-nums">
@@ -614,8 +826,11 @@ function WatchCards() {
                 <th className="text-left py-1 pr-2 font-medium sticky top-12 left-0 bg-gray-900 z-20 print:static" colSpan={2}>Card</th>
                 <th className="text-left py-1 pr-2 font-medium sticky top-12 bg-gray-900 z-10 print:static">Buy targets</th>
                 {cols.map((c) => (
-                  <th key={c} title={COLS[c].title}
-                    className={`${c === "play" ? "text-left" : "text-right"} py-1 pr-2 font-medium sticky top-12 bg-gray-900 z-10 print:static`}>{COLS[c].label}</th>
+                  <th key={c} title={`${COLS[c].title ?? COLS[c].label}${SORT_VALUE[c] ? " (click to sort; missing values last)" : ""}`}
+                    onClick={() => sortBy(c)}
+                    className={`${c === "play" ? "text-left" : "text-right"} py-1 pr-2 font-medium sticky top-12 bg-gray-900 z-10 print:static ${SORT_VALUE[c] ? "cursor-pointer hover:text-gray-200" : ""} ${sortCol?.id === c ? "text-indigo-300" : ""}`}>
+                    {COLS[c].label}{sortCol?.id === c ? (sortCol.dir === "desc" ? " ↓" : " ↑") : ""}
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -639,7 +854,12 @@ function WatchCards() {
                       <td className="py-1.5 pr-2 sticky left-9 bg-gray-900 z-10 print:static">
                         <span className="text-gray-500 mr-1 print:hidden">{open ? "▾" : "▸"}</span>
                         <Link to={`/cards/${encodeURIComponent(it.display_key)}`} className="text-gray-100 hover:text-indigo-300 print:text-black">{it.name}</Link>
-                        <div className="text-gray-500">#{it.number} · {INTENT_LABEL[it.intent]}</div>
+                        <div className="text-gray-500">#{it.number} · {INTENT_LABEL[it.intent]}{order === "tier" || sortCol ? <> · {it.set_name}</> : null}</div>
+                        <div className="mt-0.5 flex items-center gap-2">
+                          <TierSelect tier={it.tier} onChange={(t) => changeTier(it, t)} />
+                          {it.tier && <span className={`hidden print:inline px-1 rounded border text-[10px] ${TIER_CLS[it.tier]}`}>Tier {it.tier}</span>}
+                        </div>
+                        {tierErr?.key === it.display_key && <div className="text-red-400 text-[11px]">{tierErr.msg}</div>}
                         {target === "raw_grade" && (
                           <a href={gradingIntakeUrl({ display_key: it.display_key, name: it.name, number: it.number, set_name: it.set_name, set_code: it.set_code, image_url: it.image_url })}
                             target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
@@ -794,8 +1014,21 @@ export default function WatchlistPage() {
     if (v) n.set(k, v); else n.delete(k);
     setParams(n, { replace: true });
   };
+  // The board this view shows, for its data age; Reload remounts the view.
+  const [reloadTick, setReloadTick] = useState(0);
+  const sub = params.get("sub") ?? "";
+  const agePath =
+    view === "hunting" ? "/v1/admin/watchlist/hunting"
+    : view === "consigners" ? (sub === "hunt" ? "/v1/admin/watchlist/hunt" : "/v1/admin/watchlist/consigners")
+    : view === "board" ? (params.get("copies") === "graded" ? "/v1/admin/watchlist/regrade" : "/v1/admin/watchlist/board")
+    : view === "cc" ? (sub === "regrade" ? "/v1/admin/watchlist/cc-regrade" : "/v1/admin/watchlist/cc-tens")
+    : view === "bids" ? "/v1/admin/watch-hits/bids"
+    : view === "bought" ? "/v1/admin/grade-odds/bought"
+    : view === "outlines" ? ""
+    : "/v1/admin/watchlist";
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" key={reloadTick}>
+      {agePath && <BoardAge path={agePath} onReload={() => setReloadTick((t) => t + 1)} className="float-right" />}
       <div className="inline-flex rounded border border-gray-700 overflow-hidden text-sm print:hidden" role="group" aria-label="Watchlist view">
         {([["cards", "Cards"], ["hunting", "Hunting"], ["consigners", "By consigner"], ["finds", "Raw finds"], ["board", "Consigner board"], ["cc", "Collector Crypt"], ["bids", "Bids & results"], ["bought", "Bought to grade"]] as const).map(([k, l]) => (
           <button key={k} onClick={() => set("view", k === "cards" ? "" : k)} aria-pressed={view === k}

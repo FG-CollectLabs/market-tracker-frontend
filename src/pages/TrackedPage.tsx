@@ -10,7 +10,10 @@ import SetTiers from "../components/SetTiers";
 import { CardPrepButtons, PresetBar } from "../components/WatchTargets";
 import { CardGlance, WeeklyVsPc } from "../components/CardGlance";
 import { useSession } from "../lib/auth";
-import { SCORE_KINDS, fetchLiveListings, fetchScores, fetchSetWindows, setPrintStatus, type CardListing, type CardScore, type ScoreKind, type SetWindows } from "../lib/api";
+import { SCORE_KINDS, fetchLiveListings, fetchScores, fetchSetWindows, setPrintStatus, setWatchTier, type CardListing, type CardScore, type ScoreKind, type SetWindows, type WatchTier } from "../lib/api";
+import { breaksEven, compareMissingLast } from "../lib/gradeEvCompare";
+import { WATCH_TIERS } from "../lib/tiers";
+import { watchChanged } from "../components/WatchButton";
 
 // Buy windows by set code, for the per-card target chips.
 const WindowsCtx = createContext<Map<string, SetWindows>>(new Map());
@@ -70,7 +73,8 @@ const REASON_FILTERS = [
   { key: "manual", label: "Manual" },
 ];
 
-type SortKey = "number" | "pc-psa-10" | "sold" | "supply" | "grade-roi" | "grade-score" | "ten-value" | "gem" | "pokemon-rank" | "artist-rank";
+type SortKey = "number" | "pc-psa-10" | "sold" | "supply" | "grade-roi" | "grade-score" | "ten-value" | "gem" | "pokemon-rank" | "artist-rank"
+  | "psa-ev" | "cgc-ev" | "pristine" | "cgc10-profit";
 type GroupBy = "" | "rarity" | "pokemon" | "artist";
 
 function rankLabel(r: CollectRank | undefined): string | null {
@@ -310,6 +314,69 @@ function FreshnessStrip({ sources, code, onChange, set }: { sources: Record<stri
         );
       })}
     </div>
+  );
+}
+
+// Set a tier on the ticked cards; cards not watched yet are added with it.
+function TierBar({ keys }: { keys: string[] }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const apply = async (t: WatchTier | null) => {
+    if (keys.length === 0) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await setWatchTier(keys, t, true);
+      watchChanged();
+      setMsg(r.failed.length === 0
+        ? { ok: true, text: `${t ? `Tier ${t}` : "Tier cleared"} on ${keys.length} (on the watchlist)` }
+        : { ok: false, text: `Done on ${keys.length - r.failed.length}; failed: ${r.failed.join(", ")}` });
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="inline-flex items-center gap-1 text-xs" title="Your own tier for the ticked cards (S best … D). Cards not on the watchlist are added with it">
+      <span className="text-gray-400">Tier</span>
+      {WATCH_TIERS.map((t) => (
+        <button key={t} disabled={busy || keys.length === 0} onClick={() => apply(t)}
+          className="px-1.5 rounded border border-gray-700 text-gray-200 hover:border-indigo-500 disabled:opacity-40">{t}</button>
+      ))}
+      <button disabled={busy || keys.length === 0} onClick={() => apply(null)} className="px-1.5 rounded border border-gray-700 text-gray-400 hover:text-gray-200 disabled:opacity-40">clear</button>
+      {msg && <span className={msg.ok ? "text-green-300" : "text-amber-300"}>{msg.text}</span>}
+    </span>
+  );
+}
+
+// Market view: PSA and CGC EV ($ and % return), the Pristine rate and a
+// plain CGC 10's profit, from the same maths as the Grading views.
+function MarketEvCells({ psa, cgc }: { psa: GradingMath | null; cgc: CgcMath | null }) {
+  const ev = (m: GradingMath | null) => (
+    m?.evCents == null ? <span className="text-gray-700">—</span> : (
+      <span className={`tabular-nums font-mono ${m.evCents >= 0 ? "text-green-400" : "text-red-400"}`}>
+        {formatCents(m.evCents)}
+        {m.roi != null && <span className="block text-[10px] text-gray-500">{m.roi >= 0 ? "+" : ""}{Math.round(m.roi * 100)}%</span>}
+      </span>
+    )
+  );
+  const p10 = cgc?.prem10Cents ?? null;
+  return (
+    <>
+      <td className="px-2 py-2 text-right border-l border-gray-800/70">{ev(psa)}</td>
+      <td className="px-2 py-2 text-right">{ev(cgc)}</td>
+      <td className="px-2 py-2 text-right tabular-nums font-mono">{cgc?.pPristine == null ? <span className="text-gray-700">—</span> : `${(cgc.pPristine * 100).toFixed(1)}%`}</td>
+      <td className="px-2 py-2 text-right whitespace-nowrap">
+        {p10 == null ? <span className="text-gray-700">—</span> : (
+          <span className={`tabular-nums font-mono ${breaksEven(p10) ? "text-green-400" : "text-red-400"}`}
+            title={cgc?.costCents != null ? `CGC 10 after fees − cost ${formatCents(cgc.costCents)} (raw + CGC fee + shipping)` : undefined}>
+            {formatCents(p10)}
+            {breaksEven(p10) && <span className="block text-[10px] text-green-300/80">breaks even</span>}
+          </span>
+        )}
+      </td>
+    </>
   );
 }
 
@@ -1027,11 +1094,19 @@ export default function TrackedPage() {
 
   const gradedKeys = useMemo(() => (data?.grades ?? []).filter((g) => g !== "raw"), [data]);
 
-  const math = useMemo(() => {
+  // Both graders' maths, always: the Grading views read one, the Market
+  // view shows both side by side, so the numbers are the same in each.
+  const mathPsa = useMemo(() => {
     const m = new Map<string, CardGrading | null>();
-    for (const c of data?.cards ?? []) m.set(c.card_id, isCgc ? cardMathCgc(c, gs, nineFloor) : cardMath(c, gs, priceSrc));
+    for (const c of data?.cards ?? []) m.set(c.card_id, cardMath(c, gsPsa, priceSrc));
     return m;
-  }, [data, gs, priceSrc, isCgc, nineFloor]);
+  }, [data, gsPsa, priceSrc]);
+  const mathCgc = useMemo(() => {
+    const m = new Map<string, CardGrading | null>();
+    for (const c of data?.cards ?? []) m.set(c.card_id, cardMathCgc(c, gsCgc, nineFloor));
+    return m;
+  }, [data, gsCgc, nineFloor]);
+  const math = isCgc ? mathCgc : mathPsa;
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -1072,6 +1147,11 @@ export default function TrackedPage() {
       gem: (a, b) => mv(b, (m) => m.p10) - mv(a, (m) => m.p10),
       "pokemon-rank": (a, b) => (b.pokemon?.score ?? -1) - (a.pokemon?.score ?? -1),
       "artist-rank": (a, b) => (b.artist_rank?.score ?? -1) - (a.artist_rank?.score ?? -1),
+      // Market view EV columns: highest first, cards without the data last.
+      "psa-ev": (a, b) => compareMissingLast(mathPsa.get(a.card_id)?.m.evCents, mathPsa.get(b.card_id)?.m.evCents),
+      "cgc-ev": (a, b) => compareMissingLast(mathCgc.get(a.card_id)?.m.evCents, mathCgc.get(b.card_id)?.m.evCents),
+      pristine: (a, b) => compareMissingLast((mathCgc.get(a.card_id)?.m as CgcMath | undefined)?.pPristine, (mathCgc.get(b.card_id)?.m as CgcMath | undefined)?.pPristine),
+      "cgc10-profit": (a, b) => compareMissingLast(mathCgc.get(a.card_id)?.m.prem10Cents, mathCgc.get(b.card_id)?.m.prem10Cents),
     };
     const sk = (c: TrackedCard) => scores?.get(c.display_key)?.[scoreKind]?.score ?? -1;
     const sorted = isScores ? [...out].sort((a, b) => sk(b) - sk(a)) : [...out].sort(by[sort]);
@@ -1084,7 +1164,7 @@ export default function TrackedPage() {
         return gx || x.k.localeCompare(y.k) || x.i - y.i;
       })
       .map((x) => x.c);
-  }, [data, reason, query, sort, grade, setFilter, signalFilter, math, groupBy, isScores, scores, scoreKind]);
+  }, [data, reason, query, sort, grade, setFilter, signalFilter, math, mathPsa, mathCgc, groupBy, isScores, scores, scoreKind]);
 
   // Cards per group, for the group header rows.
   const groupCounts = useMemo(() => {
@@ -1104,7 +1184,7 @@ export default function TrackedPage() {
     ? 1 + 4 + 3 + 2 + 3 + 2
     : view === "grading"
     ? 1 + 3 + 2 + 2 + 2 + 2
-    : 1 + (data?.grades.length ?? 0) + 2 + SOLD_GROUPS.length + 1;
+    : 1 + (data?.grades.length ?? 0) + 2 + SOLD_GROUPS.length + 1 + 4;
 
   return (
     <WindowsCtx.Provider value={windows}>
@@ -1292,6 +1372,10 @@ export default function TrackedPage() {
           <option value="gem">Sort: PSA gem rate</option>
           <option value="pokemon-rank">Sort: Pokémon rank</option>
           <option value="artist-rank">Sort: artist rank</option>
+          <option value="psa-ev">Sort: PSA EV</option>
+          <option value="cgc-ev">Sort: CGC EV</option>
+          <option value="pristine">Sort: CGC Pristine rate</option>
+          <option value="cgc10-profit">Sort: CGC 10 profit</option>
         </select>
         <select
           value={groupBy}
@@ -1317,7 +1401,10 @@ export default function TrackedPage() {
       {data && pick.on && (
         <div className="mb-2">
           <PresetBar keys={[...picked]} onClear={() => setPicked(new Set())}
-            extra={<button onClick={() => pick.toggle(rows.map((c) => c.display_key), true)} className="text-xs text-gray-400 hover:text-gray-200">Select all {rows.length} shown</button>} />
+            extra={<span className="inline-flex flex-wrap items-center gap-2">
+              <button onClick={() => pick.toggle(rows.map((c) => c.display_key), true)} className="text-xs text-gray-400 hover:text-gray-200">Select all {rows.length} shown</button>
+              <TierBar keys={[...picked]} />
+            </span>} />
           {picked.size === 0 && (
             <p className="text-[11px] text-gray-600">Tick cards (or a whole group) to watch them with a strategy, e.g. an artist's commons as slabs only.</p>
           )}
@@ -1345,6 +1432,10 @@ export default function TrackedPage() {
                 <th rowSpan={2} className="px-2 py-2 font-medium align-bottom border-l border-gray-800" title="Latest count of copies for sale at this grade">
                   Up now
                 </th>
+                <th colSpan={4} className="px-2 pt-2 font-medium text-indigo-300 border-l border-gray-800"
+                  title="Grading one raw copy, after every fee: the same numbers as the Grading (PSA) and Grading (CGC) views, at their settings">
+                  Grading EV
+                </th>
               </tr>
               <tr>
                 {data.grades.map((g, i) => (
@@ -1363,6 +1454,10 @@ export default function TrackedPage() {
                     {SOLD_GROUP_LABELS[g]}
                   </th>
                 ))}
+                <th className="px-2 pb-2 text-right font-normal border-l border-gray-800 cursor-pointer hover:text-gray-200" onClick={() => setSort("psa-ev")} title="Expected profit grading one raw copy with PSA, after fees, and as a return on cost">PSA EV</th>
+                <th className="px-2 pb-2 text-right font-normal cursor-pointer hover:text-gray-200" onClick={() => setSort("cgc-ev")} title="The same with CGC, Pristine 10s at their own price">CGC EV</th>
+                <th className="px-2 pb-2 text-right font-normal cursor-pointer hover:text-gray-200" onClick={() => setSort("pristine")} title="Share of CGC copies graded Pristine 10">Pristine</th>
+                <th className="px-2 pb-2 text-right font-normal cursor-pointer hover:text-gray-200" onClick={() => setSort("cgc10-profit")} title="A plain CGC 10 sold after fees, minus raw + CGC fee + shipping. Breaks even at $0 or more">CGC 10 profit</th>
               </tr>
                 </>
               )}
@@ -1428,6 +1523,7 @@ export default function TrackedPage() {
                           ))
                         )}
                       </td>
+                      <MarketEvCells psa={mathPsa.get(c.card_id)?.m ?? null} cgc={(mathCgc.get(c.card_id)?.m as CgcMath | undefined) ?? null} />
                         </>
                       )}
                     </tr>
