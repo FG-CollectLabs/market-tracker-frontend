@@ -1,4 +1,8 @@
 import { authHeaders } from "./auth";
+import { applyBoardEdits, bidFields, liveEdits, recordEdit, type WatchTier } from "./boardEdits";
+import { parseBuiltAt, setBoardMeta } from "./boardMeta";
+
+export type { WatchTier };
 
 const BASE = import.meta.env.VITE_API_URL ?? "";
 
@@ -553,6 +557,12 @@ export interface BrowseSet {
   pricecharting_at: string | null;
   fanatics_at: string | null;
   psa_pop_at: string | null;
+  cgc_pop_at?: string | null;
+}
+
+// Each set's latest recheck per freshness source (last 3 days).
+export function fetchRechecks(): Promise<{ rechecks: Record<string, Partial<Record<string, RecheckStatus>>> }> {
+  return adminFetch(`/v1/admin/sets/rechecks`);
 }
 
 // Sets with tracked cards; { all: true } adds every other Pokémon set too.
@@ -724,6 +734,28 @@ async function adminFetch<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(res.status === 401 ? "Sign in with Google to do this" : `${res.status}: ${msg}`);
   }
   return res.json() as Promise<T>;
+}
+
+// boardFetch: a buying board. The server may answer with a saved copy built
+// before Phil's latest changes (X-Cache-Built-At); those changes are put back
+// on top (boardEdits.ts), and the copy's age and whether it is rebuilding go
+// to boardMeta for the page to show. Admin boards send the sign-in token.
+async function boardFetch<T>(path: string, admin = true): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, admin ? { headers: await authHeaders() } : undefined);
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    let msg = body;
+    try {
+      msg = JSON.parse(body).message ?? body;
+    } catch {
+      /* not JSON */
+    }
+    throw new Error(res.status === 401 ? "Sign in with Google to do this" : `${res.status}: ${msg}`);
+  }
+  const data = (await res.json()) as T;
+  const builtAt = parseBuiltAt(res.headers.get("X-Cache-Built-At"));
+  setBoardMeta(path, { builtAt, updating: res.headers.get("X-Cache-Updating") === "1", fetchedAt: Date.now() });
+  return applyBoardEdits(path, data, liveEdits(builtAt));
 }
 
 export function uploadHistoryImport(f: {
@@ -1333,6 +1365,54 @@ export interface WatchItem {
   play?: PlaySummary;
   targets_detail?: WatchTarget[];
   hits?: number;
+  tier?: WatchTier | null; // Phil's own S–D label; missing = none
+  tiering?: Tiering; // the numbers behind a tier
+}
+
+// Tiering: per watched card, at the fees in Settings (backend tiering.go).
+// A missing field means it can't be worked out ("—"), never zero.
+export interface Tiering {
+  raw_cents?: number;
+  psa_fee_cents?: number;
+  psa_ship_cents?: number;
+  cgc_fee_cents?: number;
+  cgc_ship_cents?: number;
+  sell_fee_pct: number;
+  cost_cents?: number; // raw + PSA fee + PSA shipping
+  psa9_cents?: number;
+  psa10_cents?: number;
+  profit10_cents?: number;
+  result9_cents?: number;
+  psa_gem_rate?: number;
+  psa9_rate?: number;
+  cgc10_rate?: number; // any CGC 10, Pristine included
+  pristine_rate?: number;
+  cgc10_cents?: number;
+  pristine_cents?: number;
+  cgc_cost_cents?: number;
+  psa_ev_cents?: number;
+  psa_roi?: number;
+  cgc_ev_cents?: number;
+  cgc_roi?: number;
+  exp_low_cents?: number;
+  psa10_at_sale_cents?: number;
+  sale_days?: number;
+  ten_drift?: number;
+}
+
+// Set, change or clear ("" / null) the tier on cards. add: watch the cards
+// that aren't on the watchlist yet (set page). failed names cards not done.
+export async function setWatchTier(displayKeys: string[], tier: WatchTier | null, add = false): Promise<{ updated: number; failed: string[] }> {
+  const r = await adminFetch<{ updated: number; failed?: string[] }>(`/v1/admin/watchlist/tier`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_keys: displayKeys, tier: tier ?? "", add }),
+  });
+  const failed = r.failed ?? [];
+  for (const k of displayKeys) {
+    if (failed.includes(k)) continue;
+    if (add) recordEdit({ kind: "star", key: k, on: true });
+    recordEdit({ kind: "tier", key: k, tier });
+  }
+  return { updated: r.updated, failed };
 }
 
 // showPassed: also list the hits you passed on (with their review).
@@ -1343,7 +1423,7 @@ export function fetchWatchlist(keysOnly = false, showPassed = false, game: "poke
   if (showPassed) q.set("show_passed", "1");
   if (game !== "pokemon") q.set("game", game);
   const qs = q.toString();
-  return adminFetch(`/v1/admin/watchlist${qs ? `?${qs}` : ""}`);
+  return boardFetch(`/v1/admin/watchlist${qs ? `?${qs}` : ""}`);
 }
 
 export function setAutoFanatics(displayKey: string, on: boolean): Promise<unknown> {
@@ -1352,15 +1432,18 @@ export function setAutoFanatics(displayKey: string, on: boolean): Promise<unknow
   });
 }
 
-export function watchCard(displayKey: string, intent: WatchIntent, note?: string): Promise<unknown> {
-  return adminFetch(`/v1/admin/watchlist/${encodeURIComponent(displayKey)}`, {
+export async function watchCard(displayKey: string, intent: WatchIntent, note?: string): Promise<unknown> {
+  const r = await adminFetch(`/v1/admin/watchlist/${encodeURIComponent(displayKey)}`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ intent, note }),
   });
+  recordEdit({ kind: "star", key: displayKey, on: true });
+  return r;
 }
 
 export async function unwatchCard(displayKey: string): Promise<void> {
   const res = await fetch(`${BASE}/v1/admin/watchlist/${encodeURIComponent(displayKey)}`, { method: "DELETE", headers: await authHeaders() });
   if (!res.ok && res.status !== 204) throw new Error(`${res.status}`);
+  recordEdit({ kind: "remove", key: displayKey });
 }
 
 // ---- Automation (job queue + worker) ----
@@ -1930,13 +2013,21 @@ export const HIT_REASONS: { key: Exclude<HitReason, "no_back_photo">; label: str
   { key: "other", label: "Other", hint: "Say why in the note" },
 ];
 
-export function reviewHit(h: { source: string; listing_id: string; display_key: string; status: "pass" | "note" | "interested" | "shortlist"; reason?: HitReason; note?: string; price_cents?: number; max_bid_cents?: number; shown?: unknown }): Promise<{ saved: boolean }> {
-  return adminFetch(`/v1/admin/watch-hits/review`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(h) });
+export async function reviewHit(h: { source: string; listing_id: string; display_key: string; status: "pass" | "note" | "interested" | "shortlist"; reason?: HitReason; note?: string; price_cents?: number; max_bid_cents?: number; shown?: unknown }): Promise<{ saved: boolean }> {
+  const r = await adminFetch<{ saved: boolean }>(`/v1/admin/watch-hits/review`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(h) });
+  const review: Record<string, unknown> = { status: h.status, reviewed_at: new Date().toISOString() };
+  if (h.reason) review.reason = h.reason;
+  if (h.note) review.note = h.note;
+  if (h.max_bid_cents != null) review.max_bid_cents = h.max_bid_cents;
+  recordEdit({ kind: "review", source: h.source, listing_id: h.listing_id, review });
+  return r;
 }
 
 // Undo a pass, or drop the note.
-export function clearHitReview(source: string, listingId: string): Promise<{ deleted: number }> {
-  return adminFetch(`/v1/admin/watch-hits/review`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, listing_id: listingId }) });
+export async function clearHitReview(source: string, listingId: string): Promise<{ deleted: number }> {
+  const r = await adminFetch<{ deleted: number }>(`/v1/admin/watch-hits/review`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, listing_id: listingId }) });
+  recordEdit({ kind: "review", source, listing_id: listingId, review: null });
+  return r;
 }
 
 export interface WatchTarget {
@@ -1968,11 +2059,13 @@ export function fetchWatchPresets(): Promise<{ presets: WatchPreset[] }> {
   return adminFetch(`/v1/admin/watch-presets`);
 }
 
-export function putTargets(displayKey: string, targets: WatchTarget[]): Promise<unknown> {
+export async function putTargets(displayKey: string, targets: WatchTarget[]): Promise<unknown> {
   const body = targets.map(({ target, rule_kind, rule_value, buy_all, channels, preset, note, min_growth }) => ({ target, rule_kind: rule_kind || null, rule_value: rule_value ?? null, buy_all, channels, preset: preset ?? null, note: note ?? null, min_growth: min_growth ?? null }));
-  return adminFetch(`/v1/admin/watchlist/${encodeURIComponent(displayKey)}/targets`, {
+  const r = await adminFetch(`/v1/admin/watchlist/${encodeURIComponent(displayKey)}/targets`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targets: body }),
   });
+  recordEdit({ kind: "targets", key: displayKey, targets });
+  return r;
 }
 
 export function applyPreset(displayKeys: string[], preset: string): Promise<{ cards: number; newly_watched: number }> {
@@ -3228,7 +3321,7 @@ export interface ConsignerTab {
 export function fetchWatchConsigners(seller: string, stretch: number): Promise<{ stretch: number; consigners: ConsignerTab[] }> {
   const q = new URLSearchParams({ stretch: String(stretch) });
   if (seller) q.set("seller", seller);
-  return adminFetch(`/v1/admin/watchlist/consigners?${q}`);
+  return boardFetch(`/v1/admin/watchlist/consigners?${q}`);
 }
 
 // ---- Hunt list (which raw cards to hunt and pre-grade) ---------------------------
@@ -3427,7 +3520,7 @@ export function fetchWatchHunt(o: { seller?: string; years: number; gradeAt: num
   const q = new URLSearchParams({ years: String(o.years), grade_at: String(o.gradeAt), fee_growth: String(o.feeGrowth), include_passed: "1" });
   if (o.seller) q.set("seller", o.seller);
   if (o.valueSource) q.set("value_source", o.valueSource);
-  return adminFetch(`/v1/admin/watchlist/hunt?${q}`);
+  return boardFetch(`/v1/admin/watchlist/hunt?${q}`);
 }
 
 // Consigner board: every raw copy the tracked consigners have listed of a
@@ -3436,7 +3529,7 @@ export function fetchConsignerBoard(o: { years: number; gradeAt: number; feeGrow
   const q = new URLSearchParams({ years: String(o.years), grade_at: String(o.gradeAt), fee_growth: String(o.feeGrowth) });
   if (o.valueSource) q.set("value_source", o.valueSource);
   if (o.kind) q.set("kind", o.kind); // last: the server keeps this URL warm
-  return adminFetch(`/v1/admin/watchlist/board?${q}`);
+  return boardFetch(`/v1/admin/watchlist/board?${q}`);
 }
 
 // ---- Regrade board: slabs below the premium grade, cracked and resubmitted ----
@@ -3530,7 +3623,7 @@ export interface RegradeReport {
 export function fetchRegrade(o: { valueSource?: ValueSource } = {}): Promise<RegradeReport> {
   const q = new URLSearchParams();
   if (o.valueSource) q.set("value_source", o.valueSource);
-  return adminFetch(`/v1/admin/watchlist/regrade?${q}`);
+  return boardFetch(`/v1/admin/watchlist/regrade?${q}`);
 }
 
 // ---- Bids and results: max bid -> won/lost -> in hand -> graded -> sold ----
@@ -3582,7 +3675,7 @@ export interface BidStats {
 }
 
 export function fetchBids(days = 365): Promise<{ bids: BidRow[]; stats: BidStats }> {
-  return adminFetch(`/v1/admin/watch-hits/bids?days=${days}`);
+  return boardFetch(`/v1/admin/watch-hits/bids?days=${days}`);
 }
 
 export function saveBidResult(body: {
@@ -3591,7 +3684,11 @@ export function saveBidResult(body: {
   result?: BidResult; cents?: number; in_hand?: "gradable" | "not_gradable"; note?: string;
   grader?: string; grade?: string; fee_cents?: number; sold_cents?: number; sold_fees_cents?: number; sold_channel?: string;
 }): Promise<{ saved: boolean; predictor?: string }> {
-  return adminFetch(`/v1/admin/watch-hits/result`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return adminFetch<{ saved: boolean; predictor?: string }>(`/v1/admin/watch-hits/result`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    .then((r) => {
+      recordEdit({ kind: "bid", source: body.source, listing_id: body.listing_id, fields: bidFields(body.step, body) });
+      return r;
+    });
 }
 
 // Re-read a copy's odds from the grading predictor now (after a fix there).
@@ -3645,7 +3742,7 @@ export interface CCTensReport {
 }
 
 export function fetchCCTens(lang: CCLang = "en"): Promise<CCTensReport> {
-  return adminFetch(`/v1/admin/watchlist/cc-tens?lang=${lang}`);
+  return boardFetch(`/v1/admin/watchlist/cc-tens?lang=${lang}`);
 }
 
 export interface CCRegradeReport {
@@ -3659,7 +3756,7 @@ export interface CCRegradeReport {
 }
 
 export function fetchCCRegrade(lang: CCLang = "en"): Promise<CCRegradeReport> {
-  return adminFetch(`/v1/admin/watchlist/cc-regrade?lang=${lang}`);
+  return boardFetch(`/v1/admin/watchlist/cc-regrade?lang=${lang}`);
 }
 
 // Boards reload when odds are refreshed anywhere on the page.
@@ -3709,7 +3806,7 @@ export interface BoughtReport {
 }
 
 export function fetchBought(): Promise<BoughtReport> {
-  return adminFetch("/v1/admin/grade-odds/bought");
+  return boardFetch("/v1/admin/grade-odds/bought");
 }
 
 // ---- Riftbound ---------------------------------------------------------------
@@ -3808,11 +3905,11 @@ export interface RbListing {
 // The listings with your reviews and the tracked sellers' shipping rules
 // (signed in); the public route has neither.
 export function fetchRiftboundListingsAdmin(grade?: string): Promise<{ listings: RbListing[]; sellers: HuntSeller[]; truncated?: boolean }> {
-  return adminFetch(`/v1/admin/riftbound/listings${grade ? `?grade=${encodeURIComponent(grade)}` : ""}`);
+  return boardFetch(`/v1/admin/riftbound/listings${grade ? `?grade=${encodeURIComponent(grade)}` : ""}`);
 }
 
 export function fetchRiftboundListings(grade?: string): Promise<{ listings: RbListing[]; truncated?: boolean }> {
-  return get(`/v1/riftbound/listings${grade ? `?grade=${encodeURIComponent(grade)}` : ""}`);
+  return boardFetch(`/v1/riftbound/listings${grade ? `?grade=${encodeURIComponent(grade)}` : ""}`, false);
 }
 
 // ---- Riftbound timing --------------------------------------------------------
@@ -4917,7 +5014,7 @@ export interface HuntingBoard {
 }
 
 export function fetchHunting(graded = false): Promise<HuntingBoard> {
-  return adminFetch(`/v1/admin/watchlist/hunting${graded ? "?graded=1" : ""}`);
+  return boardFetch(`/v1/admin/watchlist/hunting${graded ? "?graded=1" : ""}`);
 }
 
 // Scan eBay now: these hunted cards' live Buy Nows and auctions, searched
@@ -4945,10 +5042,15 @@ export function huntTCGplayer(url: string): Promise<HuntTCGplayerResult> {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),
   });
 }
-export function setHunting(displayKeys: string[], hunting: boolean): Promise<{ updated: number }> {
-  return adminFetch(`/v1/admin/watchlist/hunting`, {
+export async function setHunting(displayKeys: string[], hunting: boolean): Promise<{ updated: number }> {
+  const r = await adminFetch<{ updated: number }>(`/v1/admin/watchlist/hunting`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_keys: displayKeys, hunting }),
   });
+  for (const k of displayKeys) {
+    if (hunting) recordEdit({ kind: "star", key: k, on: true });
+    recordEdit({ kind: "hunt", key: k, on: hunting });
+  }
+  return r;
 }
 
 // Grade later: the figures behind projection_gradable (cents at the end of

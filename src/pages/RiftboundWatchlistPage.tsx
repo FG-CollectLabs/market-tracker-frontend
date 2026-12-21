@@ -8,6 +8,7 @@ import { Spinner } from "../components/Spinner";
 import WatchButton, { onWatchChange } from "../components/WatchButton";
 import RbTierChip from "../components/RbTierChip";
 import { KindBadge } from "./RiftboundPage";
+import BoardAge from "../components/BoardAge";
 
 // The Riftbound watchlist: its own list (the Pokémon one is separate), each
 // card with its market and its live eBay / Fanatics copies: the cheapest raw
@@ -63,6 +64,7 @@ export default function RiftboundWatchlistPage() {
     <div className="max-w-6xl mx-auto space-y-5">
       <header className="space-y-1">
         <h1 className="text-xl font-semibold text-white">Riftbound watchlist</h1>
+        <BoardAge path="/v1/riftbound/listings" onReload={load} />
         <p className="text-sm text-gray-400">
           Separate from the Pokémon watchlist. Watched cards get eBay auction scans every 3 hours; their live copies show here and
           on <Link to="/rb/deals" className="text-sky-400 hover:text-sky-300">Deals</Link>.
