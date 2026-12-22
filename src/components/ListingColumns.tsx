@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { BandAxis, CardBands, CenteringBand, CopyTiming, GradeOdds, HitReview, HuntListing } from "../lib/api";
 import { useCenteringBands } from "../lib/centeringBands";
+import { aiUnreviewed, canRejectFor10 } from "../lib/aiCentering";
 import { GradedLinks, RawLinks } from "./PriceLinks";
 import PCGCell from "./PCGCell";
 import { MiniSpinner } from "./Spinner";
@@ -181,7 +182,8 @@ export function pristineBand(o?: GradeOdds, cb?: CardBands): Band | undefined {
 export function centeringVerdict(o?: GradeOdds, cb?: CardBands): { band: Band; label: string } | undefined {
   if (!o?.front && !o?.back) return undefined;
   const bands = valsOf(o).map((w, i) => (w == null ? undefined : bandOf(axisBand(cb, "psa_10", AXES[i][2]), w)));
-  if (bands.includes("red")) return { band: "red", label: "reject for 10" };
+  // an outline the AI applied and nobody reviewed can't reject a 10 on its own (R26)
+  if (bands.includes("red")) return canRejectFor10(o) ? { band: "red", label: "reject for 10" } : { band: "amber", label: "AI centering, not reviewed" };
   if (bands[0] === "amber" && bands[1] === "amber") return { band: "amber", label: "both front noticed" };
   if (bands.includes("amber")) return { band: "amber", label: "noticed" };
   return { band: "green", label: "clean" };
@@ -211,6 +213,7 @@ export function CenteringCell({ o, dk }: { o?: GradeOdds; dk?: string }) {
       {o.psa_centering_cap && <span className="text-[10px] text-amber-300/80">caps at {o.psa_centering_cap}</span>}
       {o.outline === "confirmed" && <span className="text-[10px] text-cyan-300" title="The outlines were confirmed by a person: this centering is checked">outline ✓</span>}
       {o.outline === "partial" && <span className="text-[10px] text-cyan-300/60" title="One side's outline confirmed, the other not yet">outline ½</span>}
+      {(o.outline === "ai_adjusted" || aiUnreviewed(o)) && <span className="text-[10px] text-violet-300" title="The AI adjusted an outline and nobody reviewed it yet: not confirmed">AI</span>}
       {perCard && <span className="text-[9px] text-gray-500">{LEVEL[psa[0].src!.level]} bands</span>}
     </span>
   );

@@ -1809,9 +1809,14 @@ export interface GradeOdds {
   rank_population?: CopyRank; // among every graded copy (any grade) of its rarity in its era
   ai?: AIStatus; // the pre-grader's full AI check
   centering_check?: CenteringCheck;
-  // outlines a person confirmed: every measured side, one of two, none yet
-  outline?: "confirmed" | "partial" | "open";
+  // outlines a person confirmed: every measured side, one of two, none yet;
+  // ai_adjusted: the AI adjusted a side nobody reviewed yet (never "confirmed")
+  outline?: "confirmed" | "partial" | "open" | "ai_adjusted";
+  // AI centering per side: where it stands and whether a person reviewed it
+  ai_centering?: { front?: AISideState; back?: AISideState };
 }
+export type AICenteringState = "queued" | "running" | "proposed" | "applied" | "needs_me" | "borderline" | "skipped" | "failed" | "cancelled";
+export interface AISideState { ai_state?: AICenteringState | string; ai_reviewed?: boolean }
 
 // ---- Full AI check (pre-grader) -------------------------------------------------
 
@@ -5400,4 +5405,107 @@ export function fetchTopLabelQueue(): Promise<{ total: number; slabs: TLSlab[] }
 }
 export function saveTopLabel(body: { source: string; listing_id: string; label?: string; centering?: number | null; corners?: number | null; edges?: number | null; surface?: number | null; unreadable?: boolean }): Promise<{ ok: boolean }> {
   return adminFetch(`/v1/admin/top-label/labels`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+// ---- AI centering (an on-demand batch job on the pre-grader; the tracker proxies it) ----
+export type AICenteringResultMode = "propose" | "apply";
+export type AICenteringPrecision = "first_pass" | "precise";
+export interface AICenteringOptions {
+  skip_confirmed: boolean; skip_past_max_bid: boolean; limit?: number | null;
+  result_mode: AICenteringResultMode; precision: AICenteringPrecision;
+}
+export interface AICenteringBudget { daily_cap: number; used_today: number; left: number; app_used_today?: number; app_cap?: number }
+export interface AICenteringItemIn { copy_id: number; side: OutlineSideName; ends_at?: string; source?: string; listing_id?: string }
+export interface AICenteringPrep {
+  purpose?: string; items?: AICenteringItemIn[]; options?: Record<string, unknown>;
+  counts: { copies: number; sides: number; skipped?: Record<string, number> };
+  model?: string; escalation_model?: string;
+  est_calls: { expected: number; max: number };
+  budget: AICenteringBudget; would_exceed: boolean;
+  paused?: { purpose: boolean; automatic: boolean };
+  apply_enabled?: boolean; token?: string; expires_at?: string;
+}
+export interface AICenteringJob {
+  id: number; purpose: string; state: "running" | "paused" | "done" | "cancelled"; paused_reason?: string | null;
+  options: Record<string, unknown>; started_by: string; started_at: string; finished_at?: string | null;
+  counts: Partial<Record<AICenteringState, number>>; total: number; calls: number; cost_usd: number;
+  automatic_paused?: boolean; purpose_paused?: boolean;
+}
+export interface AICenteringStatus {
+  purpose_mode: "run" | "paused" | string; automatic_paused: boolean; apply_enabled: boolean;
+  budget: { daily_cap: number; used_today: number; left: number }; error?: string;
+}
+type Quad = [number, number][];
+export interface AICenteringReviewItem {
+  item_id: number; job_id: number; copy_id: number; side: OutlineSideName; state: AICenteringState; reasons: string[];
+  ends_at?: string | null; source?: string | null; listing_id?: string | null; sheets?: string[];
+  revision_id: number; revision_status: string;
+  old_cut_quad?: Quad | null; new_cut_quad?: Quad | null; old_art_quad?: Quad | null; new_art_quad?: Quad | null;
+  centering_before?: { lr?: number; tb?: number } | null; centering_after?: { lr?: number; tb?: number } | null;
+  model?: string | null; cost_usd?: number;
+  tracker?: { grade_odds_id: number; source: string; listing_id: string; display_key: string; name: string; number: string; title: string; url: string } | null;
+}
+export type AICenteringFilter = "unreviewed" | "needs_me" | "borderline";
+
+// An error from the AI centering routes, with the pre-grader's or tracker's code.
+export class AICenteringError extends Error {
+  constructor(public status: number, public code: string, message: string) { super(message); }
+}
+async function aicFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}/v1/admin/ai-centering${path}`, {
+    ...init, headers: { ...(await authHeaders()), ...(init?.body ? { "Content-Type": "application/json" } : {}), ...(init?.headers ?? {}) },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const code = body.code ?? body.error ?? "error";
+    throw new AICenteringError(res.status, code, res.status === 401 ? "Sign in with Google to do this" : body.message ?? `${res.status}: ${code}`);
+  }
+  return body as T;
+}
+const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
+export function prepareAICentering(listings: OutlineScopeKey[], options: AICenteringOptions, filterSummary: string): Promise<AICenteringPrep> {
+  return aicFetch(`/prepare`, post({ listings, options, filter_summary: filterSummary }));
+}
+export function startAICentering(prep: AICenteringPrep): Promise<AICenteringJob> {
+  return aicFetch(`/jobs`, post({ token: prep.token, items: prep.items, options: prep.options }));
+}
+export function fetchAICenteringJobs(state = ""): Promise<{ jobs: AICenteringJob[] }> {
+  return aicFetch(`/jobs${state ? `?state=${state}` : ""}`);
+}
+export function fetchAICenteringJob(id: number): Promise<AICenteringJob> {
+  return aicFetch(`/jobs/${id}`);
+}
+export function controlAICenteringJob(id: number, action: "pause" | "resume" | "cancel"): Promise<AICenteringJob> {
+  return aicFetch(`/jobs/${id}/${action}`, post({}));
+}
+export function fetchAICenteringReview(filter: AICenteringFilter, jobId?: number): Promise<{ items: AICenteringReviewItem[]; filter: string }> {
+  return aicFetch(`/review?filter=${filter}${jobId ? `&job_id=${jobId}` : ""}`);
+}
+export function fetchAICenteringStatus(): Promise<AICenteringStatus> {
+  return aicFetch(`/status`);
+}
+export function reviewAIRevision(id: number, action: "approve" | "reject"): Promise<unknown> {
+  return aicFetch(`/revisions/${id}/review`, post({ action }));
+}
+export function restoreAIRevision(id: number, copyId: number): Promise<unknown> {
+  return aicFetch(`/revisions/${id}/restore`, post({ copy_id: copyId }));
+}
+export function bulkApproveAI(jobId: number, dryRun: boolean): Promise<{ count: number; ids: number[]; failed?: Record<string, string> }> {
+  return aicFetch(`/revisions/bulk-approve`, post({ job_id: jobId, dry_run: dryRun }));
+}
+// A measurement sheet as an object URL (the request carries the sign-in).
+const sheetURLs = new Map<string, Promise<string>>();
+export function aiSheetURL(itemId: number, name: string): Promise<string> {
+  const key = `${itemId}|${name}`;
+  let p = sheetURLs.get(key);
+  if (!p) {
+    p = (async () => {
+      const res = await fetch(`${BASE}/v1/admin/ai-centering/items/${itemId}/sheet/${encodeURIComponent(name)}`, { headers: await authHeaders() });
+      if (!res.ok) throw new Error(`${res.status}`);
+      return URL.createObjectURL(await res.blob());
+    })();
+    p.catch(() => sheetURLs.delete(key));
+    sheetURLs.set(key, p);
+  }
+  return p;
 }

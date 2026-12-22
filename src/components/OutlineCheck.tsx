@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { announceOddsRefreshed } from "../lib/useOddsReload";
 import { AI_PAUSED_LABEL, useAIPause } from "../lib/aiPause";
+import { aiStateIs, aiUnreviewed } from "../lib/aiCentering";
+import { AICenteringButton } from "./AICentering";
 import {
   adjustOutline, fetchOutlineGeometry, fetchOutlineQueue, outlineImageURL, outlinePhotoURL, outlineRunDone, validateOutline,
   type GradeOdds,
@@ -831,7 +833,8 @@ export function OutlineLaunch({ onStart }: { onStart: (mode: "one" | "grid", ord
 
 // ---- a board's own buttons: the run covers exactly what the board shows ----
 
-export function OutlineScope({ listings, label, onDone }: { listings: OutlineScopeKey[]; label: string; onDone?: () => void }) {
+// ai: also the AI centering button (the Consigner board, #46)
+export function OutlineScope({ listings, label, onDone, ai }: { listings: OutlineScopeKey[]; label: string; onDone?: () => void; ai?: boolean }) {
   const keyStr = listings.map((k) => `${k.source}:${k.listing_id}`).join(",");
   // stable for the run: re-filtering the board behind it doesn't restart it
   const scope = useMemo(() => listings.slice(0, 5000), [keyStr]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -852,7 +855,7 @@ export function OutlineScope({ listings, label, onDone }: { listings: OutlineSco
   const pick = (o: OutlineOrder) => { setOrder(o); localStorage.setItem("outlineCheck.boardOrder", JSON.stringify(o)); };
   const confirmedIds = useRef(new Set<string>());
   const onConfirmed = useCallback((id: string) => { confirmedIds.current.add(id); }, []);
-  if (counts && counts.one === 0 && !run) return null;
+  if (counts && counts.one === 0 && !run) return ai ? <AICenteringButton listings={scope} label={label} /> : null;
   // what the run confirmed: on Stop the boards rebuild once and this one
   // reloads by itself, those rows showing as updating meanwhile
   const stop = () => {
@@ -873,6 +876,7 @@ export function OutlineScope({ listings, label, onDone }: { listings: OutlineSco
         title={`Quick-confirm this view's scans in pages: the ones that passed the checks start ticked${outlinePaused ? `\n\n${OUTLINE_PAUSED_NOTE}` : ""}`}>
         Quick confirm{counts ? ` (${counts.one}${counts.grid < counts.one ? ` · ${counts.grid} passed` : ""})` : ""}
       </button>
+      {ai && <AICenteringButton listings={scope} label={label} />}
       <OrderSelect order={order} pick={pick} />
       {outlinePaused && <PausedTag />}
       {run && (
@@ -888,18 +892,22 @@ export function OutlineScope({ listings, label, onDone }: { listings: OutlineSco
 
 // ---- a board's Outline filter ----
 
-export type OutlineFilterValue = "" | "confirmed" | "unconfirmed";
+export type OutlineFilterValue = "" | "confirmed" | "unconfirmed" | "ai_adjusted" | "needs_me" | "borderline";
 export function outlineMatches(o: GradeOdds | undefined, f: OutlineFilterValue): boolean {
   if (!f) return true;
+  // an AI-adjusted outline is never "confirmed": only a person confirms
   if (f === "confirmed") return o?.outline === "confirmed";
-  return o?.outline === "open" || o?.outline === "partial";
+  if (f === "ai_adjusted") return o?.outline === "ai_adjusted" || aiUnreviewed(o);
+  if (f === "needs_me" || f === "borderline") return aiStateIs(o, f);
+  return o?.outline === "open" || o?.outline === "partial" || o?.outline === "ai_adjusted";
 }
 export function OutlineFilter({ value, onChange }: { value: OutlineFilterValue; onChange: (v: OutlineFilterValue) => void }) {
   return (
-    <label className="flex items-center gap-1.5" title="Outlines confirmed by a person: Check outlines, Quick confirm, an adjust here or in the pre-grader">Outline
+    <label className="flex items-center gap-1.5" title="Outlines confirmed by a person: Check outlines, Quick confirm, an adjust here or in the pre-grader. AI-adjusted outlines aren't confirmed until a person approves them.">Outline
       <select value={value} onChange={(e) => onChange(e.target.value as OutlineFilterValue)}
         className="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-gray-200">
         <option value="">Any</option><option value="confirmed">Confirmed ✓</option><option value="unconfirmed">Not confirmed yet</option>
+        <option value="ai_adjusted">AI-adjusted, not reviewed</option><option value="needs_me">AI: needs me</option><option value="borderline">AI: borderline</option>
       </select>
     </label>
   );
