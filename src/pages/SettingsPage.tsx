@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { fetchSettings, saveSettings, SEALED_KIND_LABEL, type SealedKind, type AnalysisSettings, type Grader, type ServiceTier, type SnipeRules, type CCRules } from "../lib/api";
+import { fetchSettings, saveSettings, SEALED_KIND_LABEL, type SealedKind, type AnalysisSettings, type Grader, type ServiceTier, type SnipeRules, type CCRules, type GradeProfitRules, type TierRule } from "../lib/api";
+import { DEFAULT_GRADE_PROFIT, gradeProfitError } from "../lib/gradeProfit";
 import { useSession } from "../lib/auth";
 import { Spinner, ErrorMsg } from "../components/Spinner";
 import EbayAccountCard from "../components/EbayAccountCard";
@@ -139,8 +140,17 @@ export default function SettingsPage() {
     set({ snipe: { ...base, ...patch } });
   };
 
+  const gp: GradeProfitRules = { ...DEFAULT_GRADE_PROFIT, ...(s?.grade_profit ?? {}) };
+  const setGP = (patch: Partial<GradeProfitRules>) => set({ grade_profit: { ...gp, ...patch } });
+  const setRule = (k: "tier_s" | "tier_a" | "tier_b" | "tier_c", patch: Partial<TierRule>) => setGP({ [k]: { ...gp[k], ...patch } });
+
   const save = () => {
     if (!s) return;
+    const gpErr = s.grade_profit ? gradeProfitError(s.grade_profit) : null;
+    if (gpErr) {
+      setError(gpErr);
+      return;
+    }
     setSaving(true);
     setError(null);
     saveSettings(s)
@@ -412,6 +422,72 @@ export default function SettingsPage() {
           <input type="number" min={0} value={s.collector_crypt?.alert_min_sales ?? 3} className={`${inputCls} w-16`}
             onChange={(e) => setCC({ alert_min_sales: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
         </Field>
+      </section>
+
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Profit per graded copy</h2>
+      <section className="rounded-lg border border-gray-800 bg-gray-900 px-4 py-2 divide-y divide-gray-800">
+        <Field label="Reject rate" hint="share of raw copies bought that turn out not worth grading and are resold raw">
+          <Pct value={gp.reject_rate} onChange={(v) => setGP({ reject_rate: v })} />
+        </Field>
+        <Field label="Screening lift" hint="picking copies lifts the gem rate by this factor (1.15 = 15% better)">
+          <input type="number" step={0.01} value={gp.screen_lift} className={`${inputCls} w-20`} onChange={(e) => setGP({ screen_lift: Number(e.target.value) || 0 })} />
+        </Field>
+        <Field label="Chance of 10 cap" hint="never count on more than this">
+          <Pct value={gp.chance_cap} onChange={(v) => setGP({ chance_cap: v })} />
+        </Field>
+        <Field label="Prior weight" hint="graded copies the rarity tier's gem rate counts as when shrinking a small sample">
+          <input type="number" min={0} value={gp.prior_weight} className={`${inputCls} w-20`} onChange={(e) => setGP({ prior_weight: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
+        </Field>
+        <Field label="Shipping per card" hint="when no consigner is known">
+          <Money cents={gp.ship_default_cents} onChange={(v) => setGP({ ship_default_cents: v })} />
+        </Field>
+        <Field label="Stress test" hint="'profit if 10s drop': the 10 price this much lower">
+          <Pct value={gp.stress_pct} onChange={(v) => setGP({ stress_pct: v })} />
+        </Field>
+        <Field label="Pay up to: return" hint="the highest delivered price that still returns at least this">
+          <Pct value={gp.pay_up_min_return} onChange={(v) => setGP({ pay_up_min_return: v })} />
+        </Field>
+        <Field label="Pay up to: price limit" hint="never more than this share of raw market + shipping">
+          <Pct value={gp.pay_up_max_pct} onChange={(v) => setGP({ pay_up_max_pct: v })} />
+        </Field>
+        <Field label="Combined order only under" hint="raw below this: no single suggestion, only the combined-order list">
+          <Money cents={gp.combined_only_under_cents} onChange={(v) => setGP({ combined_only_under_cents: v })} />
+        </Field>
+        <Field label="One tier lower over" hint="raw above this: one tier lower">
+          <Money cents={gp.down_one_over_cents} onChange={(v) => setGP({ down_one_over_cents: v })} />
+        </Field>
+        <Field label="Big ticket over" hint="raw above this: C at best, labelled Big ticket">
+          <Money cents={gp.big_ticket_over_cents} onChange={(v) => setGP({ big_ticket_over_cents: v })} />
+        </Field>
+        <Field label="Small sample under" hint="fewer graded copies: B at best, unless PSA 10 sells weekly">
+          <input type="number" min={0} value={gp.small_sample_under} className={`${inputCls} w-20`} onChange={(e) => setGP({ small_sample_under: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
+        </Field>
+        <Field label="Weekly-sale window" hint="weeks of PSA 10 sales counted for 'sells at least once a week'">
+          <input type="number" min={1} max={52} value={gp.weekly_sale_weeks} className={`${inputCls} w-20`} onChange={(e) => setGP({ weekly_sale_weeks: Math.floor(Number(e.target.value) || 0) })} />
+        </Field>
+        {(["tier_s", "tier_a", "tier_b", "tier_c"] as const).map((k) => (
+          <Field key={k} label={`Tier ${k.slice(-1).toUpperCase()}`} hint="profit, return, chance of 10, graded copies and confidence it needs (profit always above $0)">
+            <span className="inline-flex flex-wrap items-center gap-1 justify-end">
+              <Money cents={gp[k].min_profit_cents} onChange={(v) => setRule(k, { min_profit_cents: v })} />
+              <Pct value={gp[k].min_return} onChange={(v) => setRule(k, { min_return: v })} />
+              <Pct value={gp[k].min_chance} onChange={(v) => setRule(k, { min_chance: v })} />
+              <input type="number" min={0} title="graded copies" value={gp[k].min_graded ?? 0} className={`${inputCls} w-16`}
+                onChange={(e) => setRule(k, { min_graded: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
+              <select value={gp[k].min_confidence ?? ""} className="bg-gray-950 border border-gray-700 rounded px-1 text-gray-200"
+                onChange={(e) => setRule(k, { min_confidence: e.target.value as TierRule["min_confidence"] })}>
+                <option value="">any confidence</option>
+                <option value="low">Low+</option>
+                <option value="medium">Medium+</option>
+                <option value="high">High</option>
+              </select>
+            </span>
+          </Field>
+        ))}
+        {([["cash_graded_avenue", "Cash: slab sells on"], ["cash_raw_avenue", "Cash: rejects resell on"], ["fancash_graded_avenue", "FanCash: slab sells on"], ["fancash_raw_avenue", "FanCash: rejects resell on"]] as const).map(([k, label]) => (
+          <Field key={k} label={label} hint="a Sell avenues key: its fees set the selling fee and the reject's raw resale">
+            <input type="text" value={gp[k]} className={`${inputCls} w-40 text-left`} onChange={(e) => setGP({ [k]: e.target.value.trim() })} />
+          </Field>
+        ))}
       </section>
 
       {error && <ErrorMsg msg={error} />}

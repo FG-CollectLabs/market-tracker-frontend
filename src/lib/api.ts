@@ -888,6 +888,7 @@ export interface AnalysisSettings {
   auto_prep?: AutoPrepRules;
   snipe?: SnipeRules;
   collector_crypt?: CCRules;
+  grade_profit?: GradeProfitRules; // profit per graded copy and suggested tiers (optional until the backend ships it)
   out_of_print_months: number;
   crack_psa9_to_cgc10_rate: number;
   crack_cgc10_to_psa10_rate: number;
@@ -1750,6 +1751,7 @@ export const RULE_KINDS: { key: RuleKind; label: string; hint: string }[] = [
 export type Channels = "any" | "auction" | "buy_now";
 
 export interface TargetHit {
+  profit?: GraderProfit; // raw to grade with ready pre-grade odds: profit at this copy's price and odds
   source: string; // fanatics, ebay
   listing_id: string;
   grade_key: string;
@@ -5638,4 +5640,134 @@ export function piFileURL(inspectionId: number, name: string): Promise<string> {
     piFileURLs.set(key, p);
   }
   return p;
+}
+
+// ---- Profit per graded copy and suggested S/A/B/C tiers (collectibles-hq#53) ----
+// Suggestions only: Phil's own tier is never changed. Every field is optional
+// until the backend that adds them is deployed.
+
+export interface TierRule {
+  min_profit_cents: number;
+  min_return: number;
+  min_confidence?: "" | "high" | "medium" | "low";
+  min_graded?: number;
+  min_chance: number;
+}
+
+export interface GradeProfitRules {
+  reject_rate: number;
+  screen_lift: number;
+  chance_cap: number;
+  prior_weight: number;
+  ship_default_cents: number;
+  stress_pct: number;
+  pay_up_min_return: number;
+  pay_up_max_pct: number;
+  combined_only_under_cents: number;
+  down_one_over_cents: number;
+  big_ticket_over_cents: number;
+  small_sample_under: number;
+  weekly_sale_weeks: number;
+  tier_s: TierRule;
+  tier_a: TierRule;
+  tier_b: TierRule;
+  tier_c: TierRule;
+  cash_graded_avenue: string;
+  cash_raw_avenue: string;
+  fancash_graded_avenue: string;
+  fancash_raw_avenue: string;
+}
+
+export interface GraderProfit {
+  grader: "psa" | "cgc" | string;
+  service_tier?: string;
+  estimate?: boolean; // priced from an estimated CGC price: never decides a tier
+  dropped?: string;
+  missing?: string;
+  buy_cents?: number;
+  raw_net_cents?: number;
+  reject_cents?: number;
+  grading_cents?: number;
+  capital_cents?: number;
+  total_cost_cents?: number;
+  days?: number;
+  chance?: number;
+  chance_note?: string;
+  ten_at_sale_cents?: number;
+  ten_drift?: number;
+  miss_value_cents?: number;
+  nine_share?: number;
+  sell_fee_pct?: number;
+  revenue_cents?: number;
+  profit_cents?: number;
+  return?: number;
+  stress_profit_cents?: number;
+  miss_result_cents?: number;
+  pay_up_to_cents?: number;
+}
+
+export interface ProfitShip {
+  cents: number;
+  basis: "default" | "single" | "combined" | string;
+  consigner?: string;
+  consigner_label?: string;
+  note: string;
+}
+
+export interface GradeProfit {
+  payout: Payout;
+  ship_mode: ShipMode;
+  ship: ProfitShip;
+  grader?: string;
+  graders: GraderProfit[];
+  best?: GraderProfit;
+  suggested_tier?: "S" | "A" | "B" | "C";
+  reason: string;
+  label?: string;
+  confidence?: string;
+  graded_copies: number;
+  combined_only?: boolean;
+  big_ticket?: { miss_cost_cents?: number; a_cards?: number };
+}
+
+export interface ProfitCard {
+  display_key: string;
+  name: string;
+  number: string;
+  set_code: string;
+  set_name: string;
+  profit: GradeProfit;
+}
+
+export interface CombinedOrder {
+  consigner: string;
+  label: string;
+  ship_rule: string;
+  display_keys: string[];
+  basket?: { items: number; items_cents: number; ship_cents: number; total_cents: number; per_card_cents: number; note: string };
+}
+
+export interface ProfitBoard {
+  payout: Payout;
+  ship_mode: ShipMode;
+  set?: string;
+  cards: ProfitCard[];
+  combined_orders: CombinedOrder[];
+  a_avg_buy_cents?: number;
+  rules: GradeProfitRules;
+  note: string;
+}
+
+export type Payout = "cash" | "fancash";
+export type ShipMode = "single" | "combined";
+
+// The watchlist's URLs match the backend's warm list (payout, then ship).
+export function gradeProfitPath(payout: Payout, ship: ShipMode, set?: string): string {
+  const q = new URLSearchParams({ payout, ship });
+  if (set) q.set("set", set);
+  return `/v1/admin/grade-profit?${q}`;
+}
+
+export function fetchGradeProfit(payout: Payout, ship: ShipMode, set?: string): Promise<ProfitBoard> {
+  return boardFetch(gradeProfitPath(payout, ship, set));
 }

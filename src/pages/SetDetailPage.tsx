@@ -4,6 +4,7 @@ import PopPaste from "../components/PopPaste";
 import HuntTab from "../components/HuntTab";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import GradeProfitPanel from "../components/GradeProfitPanel";
 import {
   fetchMarket,
   fetchCards,
@@ -30,7 +31,7 @@ import { newest } from "../lib/freshness";
 
 // ---- shared ----------------------------------------------------------------
 
-type Tab = "market" | "cards" | "sealed" | "graded" | "hunt";
+type Tab = "market" | "cards" | "sealed" | "graded" | "hunt" | "profit";
 
 function TabBar({ active, onChange }: { active: Tab; onChange: (t: Tab) => void }) {
   const tabs: { id: Tab; label: string }[] = [
@@ -39,6 +40,7 @@ function TabBar({ active, onChange }: { active: Tab; onChange: (t: Tab) => void 
     { id: "sealed", label: "Sealed" },
     { id: "graded", label: "Graded ROI" },
     { id: "hunt", label: "Hunt list" },
+    { id: "profit", label: "Profit per copy" },
   ];
   return (
     <div className="flex gap-1 border-b border-gray-800 mb-6 overflow-x-auto">
@@ -1440,6 +1442,7 @@ export default function SetDetailPage() {
       {tab === "sealed" && <SealedTab game={game} code={code} />}
       {tab === "graded" && <GradedTab game={game} code={code} />}
       {tab === "hunt" && <HuntTab game={game} code={code} />}
+      {tab === "profit" && (game === "pokemon" ? <GradeProfitPanel set={code} /> : <p className="text-sm text-gray-400">Pokémon sets only.</p>)}
     </div>
   );
 }

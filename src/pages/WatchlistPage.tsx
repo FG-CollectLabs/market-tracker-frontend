@@ -3,6 +3,7 @@ import { OutlineGrid, OutlineLaunch, OutlineRun } from "../components/OutlineChe
 import { outlineRunDone, type OutlineOrder } from "../lib/api";
 import { Link, useSearchParams } from "react-router-dom";
 import { BUY_TARGETS, clearHitReview, fetchWatchlist, putTargets, reviewHit, setHunting, setWatchTier, unwatchCard, type BuyTarget, type HitReason, type PlaySummary, type TargetHit, type Tiering, type WatchItem, type WatchIntent, type WatchTarget, type WatchTier } from "../lib/api";
+import GradeProfitPanel from "../components/GradeProfitPanel";
 import { TIER_HINT, TIER_KEYS, WATCH_TIERS, sortByTier, sortByValue, tierCounts, tierKeyOf, tierMatches, type TierKey } from "../lib/tiers";
 import { useSession } from "../lib/auth";
 import { STANCE } from "../components/BuyingGuide";
@@ -1008,7 +1009,7 @@ export default function WatchlistPage() {
   const [params, setParams] = useSearchParams();
   const outlineConfirms = useRef(0); // a run confirmed something: the boards rebuild once on Stop
   const v = params.get("view");
-  const view = v === "consigners" || v === "bought" || v === "board" || v === "bids" || v === "finds" || v === "cc" || v === "hunting" || v === "outlines" ? v : "cards";
+  const view = v === "consigners" || v === "bought" || v === "board" || v === "bids" || v === "finds" || v === "cc" || v === "hunting" || v === "outlines" || v === "profit" ? v : "cards";
   const set = (k: string, v: string) => {
     const n = new URLSearchParams(params);
     if (v) n.set(k, v); else n.delete(k);
@@ -1025,12 +1026,13 @@ export default function WatchlistPage() {
     : view === "bids" ? "/v1/admin/watch-hits/bids"
     : view === "bought" ? "/v1/admin/grade-odds/bought"
     : view === "outlines" ? ""
+    : view === "profit" ? "/v1/admin/grade-profit?payout=cash&ship=single"
     : "/v1/admin/watchlist";
   return (
     <div className="space-y-4" key={reloadTick}>
       {agePath && <BoardAge path={agePath} onReload={() => setReloadTick((t) => t + 1)} className="float-right" />}
       <div className="inline-flex rounded border border-gray-700 overflow-hidden text-sm print:hidden" role="group" aria-label="Watchlist view">
-        {([["cards", "Cards"], ["hunting", "Hunting"], ["consigners", "By consigner"], ["finds", "Raw finds"], ["board", "Consigner board"], ["cc", "Collector Crypt"], ["bids", "Bids & results"], ["bought", "Bought to grade"]] as const).map(([k, l]) => (
+        {([["cards", "Cards"], ["hunting", "Hunting"], ["consigners", "By consigner"], ["finds", "Raw finds"], ["board", "Consigner board"], ["cc", "Collector Crypt"], ["bids", "Bids & results"], ["bought", "Bought to grade"], ["profit", "Profit per copy"]] as const).map(([k, l]) => (
           <button key={k} onClick={() => set("view", k === "cards" ? "" : k)} aria-pressed={view === k}
             className={`px-3 py-1 ${view === k ? "bg-indigo-700 text-white" : "bg-gray-900 text-gray-400 hover:text-gray-200"}`}>{l}</button>
         ))}
@@ -1054,7 +1056,12 @@ export default function WatchlistPage() {
         };
         const counted = () => { outlineConfirms.current++; };
         return params.get("mode") === "grid" ? <OutlineGrid order={order} onStop={stop} onConfirmed={counted} /> : <OutlineRun order={order} onStop={stop} onConfirmed={counted} />;
-      })() : view === "hunting" ? (
+      })() : view === "profit" ? (
+        <>
+          <h1 className="text-xl font-semibold text-white">Profit per graded copy</h1>
+          <GradeProfitPanel />
+        </>
+      ) : view === "hunting" ? (
         <>
           <h1 className="text-xl font-semibold text-white">Hunting</h1>
           <HuntingBoard />
