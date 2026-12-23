@@ -5509,3 +5509,133 @@ export function aiSheetURL(itemId: number, name: string): Promise<string> {
   }
   return p;
 }
+
+// ---- Photo inspection (an on-demand batch job on the pre-grader; the tracker adds its pause and cap) ----
+// Results are shown beside the odds only: nothing here feeds odds, EV or max bid.
+export type PIVerdict = "skip" | "look_closer" | "cannot_judge" | "no_red_flags";
+export type PIDecision = "pass" | "keep_bidding";
+export interface PIListingStatus {
+  copy_id: number; inspection_id?: number; final_verdict?: PIVerdict | null; headline?: string | null;
+  created_at?: string; current?: boolean; decision?: PIDecision | string | null;
+}
+export interface PISettings {
+  paused: boolean; daily_cap: number; used_today?: number | null; left?: number | null;
+  updated_at?: string | null; updated_by?: string;
+  pregrader?: { mode: "run" | "paused" | string; daily_cap: number; used_today: number; left: number; app_cap: number; app_used_today: number };
+  avg_tokens?: number | null; default_tokens?: number; model?: string; error?: string;
+}
+export interface PIOptions { include_manual_centering: boolean; rerun: boolean }
+export interface PIPrep {
+  token?: string; expires_at?: string; items?: unknown[]; options?: Record<string, unknown>;
+  counts: { copies: number; sides?: number; skipped?: Record<string, number> };
+  tracker?: { daily_cap: number; used_today: number; left: number };
+  estimate?: { tokens_per_copy: number; copies: number; tokens: number; is_default: boolean };
+  budget?: { daily_cap: number; used_today: number; left: number; app_used_today?: number; app_cap?: number };
+  paused?: { purpose: boolean; automatic?: boolean }; model?: string;
+}
+export type PIItemState = "queued" | "running" | "done" | "skipped" | "failed" | "cancelled";
+export interface PIJob {
+  id: number; purpose: string; state: "running" | "paused" | "done" | "cancelled"; paused_reason?: string | null;
+  options: Record<string, unknown>; started_by: string; started_at: string; finished_at?: string | null;
+  counts: Partial<Record<PIItemState | string, number>>; total: number; calls: number; cost_usd: number;
+}
+export interface PIItem {
+  id: number; job_id: number; copy_id: number; state: PIItemState | string; reasons: string[] | null;
+  ends_at?: string | null; source?: string | null; listing_id?: string | null;
+}
+export interface PIFinding {
+  side: "front" | "back"; location: string; type: string; severity: "minor" | "major"; confidence: "low" | "medium" | "high";
+  seen?: string; could_be?: string | null; other_side?: string; tile_id?: string; box?: [number, number, number, number];
+}
+export interface PIRawOutput {
+  verdict: PIVerdict; headline: string; findings: PIFinding[]; unreadable: { location: string; why: string }[]; look_at_first: string[];
+}
+export interface PITile {
+  id: string; side: "front" | "back" | "peer"; kind: string; position: string; w: number; h: number;
+  sheet?: string; x?: number; y?: number; scale_px_per_mm?: number; downscaled?: boolean; peer_copy_id?: number;
+}
+export interface PICornerMeasure { inward_mm?: number | null; angle_deg?: number | null; unreadable?: boolean; why?: string; confidence?: string; peers?: number }
+export interface PIFeedback {
+  id: number; inspection_id: number; kind: "finding" | "missed" | "decision" | "outcome" | "grade" | string; finding_index?: number | null;
+  label?: string | null; position?: Record<string, unknown> | null; note?: string | null; value?: { grader?: string; grade?: number | string } | null;
+  created_by: string; created_at: string;
+}
+export interface PIInspection {
+  id: number; copy_id: number; job_id?: number | null; status: "ok" | "failed" | "cannot_judge"; final_verdict?: PIVerdict | null;
+  model_verdict?: PIVerdict | null; headline?: string | null; verdict_reasons?: string[]; rederived?: boolean; model?: string | null;
+  px_per_mm?: Record<string, number> | null; raw_output?: PIRawOutput | null; tiles?: PITile[] | null; not_sent?: string[] | null;
+  measurements?: { sides?: { back?: Record<string, PICornerMeasure> }; resolution_too_low?: boolean; typical_peer?: Record<string, number> } | null;
+  reason?: string | null; tokens_in?: number | null; tokens_out?: number | null; cost_usd?: number | null; started_by?: string | null;
+  forced?: boolean; created_at: string; current?: boolean; feedback?: PIFeedback[];
+}
+export interface PICopyReport { current: PIInspection | null; history: PIInspection[]; feedback: PIFeedback[] }
+export interface PIFeedbackIn {
+  kind: "finding" | "missed" | "decision" | "outcome" | "grade"; finding_index?: number; label?: string;
+  position?: { side?: "front" | "back"; tile?: string; x: number; y: number }; note?: string; value?: { grader: string; grade: number | string };
+}
+
+// An error from the photo-inspection routes, with the tracker's or pre-grader's code.
+export class PIError extends Error {
+  constructor(public status: number, public code: string, message: string) { super(message); }
+}
+async function piFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}/v1/admin/photo-inspection${path}`, {
+    ...init, headers: { ...(await authHeaders()), ...(init?.body ? { "Content-Type": "application/json" } : {}), ...(init?.headers ?? {}) },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const code = body.code ?? body.error ?? "error";
+    throw new PIError(res.status, code, res.status === 401 ? "Sign in with Google to do this" : body.message ?? `${res.status}: ${code}`);
+  }
+  return body as T;
+}
+export function fetchPIStatus(listings: OutlineScopeKey[]): Promise<{ listings: Record<string, PIListingStatus> }> {
+  return piFetch(`/status?listings=${encodeURIComponent(listings.map((l) => `${l.source || "ebay"}:${l.listing_id}`).join(","))}`);
+}
+export function fetchPISettings(): Promise<PISettings> {
+  return piFetch(`/settings`);
+}
+export function savePISettings(body: { paused?: boolean; daily_cap?: number }): Promise<{ paused: boolean; daily_cap: number }> {
+  return piFetch(`/settings`, { method: "PUT", body: JSON.stringify(body) });
+}
+export function preparePI(listings: OutlineScopeKey[], options: PIOptions, filterSummary: string): Promise<PIPrep> {
+  return piFetch(`/prepare`, post({ listings, options, filter_summary: filterSummary }));
+}
+// the options go back exactly as prepare answered them (the token binds them)
+export function startPI(prep: PIPrep): Promise<PIJob> {
+  return piFetch(`/jobs`, post({ token: prep.token, items: prep.items, options: prep.options }));
+}
+export function fetchPIJobs(state = ""): Promise<{ jobs: PIJob[] }> {
+  return piFetch(`/jobs${state ? `?state=${state}` : ""}`);
+}
+export function fetchPIJob(id: number): Promise<PIJob> {
+  return piFetch(`/jobs/${id}`);
+}
+export function fetchPIJobItems(id: number): Promise<{ items: PIItem[] }> {
+  return piFetch(`/jobs/${id}/items`);
+}
+export function cancelPIJob(id: number): Promise<PIJob> {
+  return piFetch(`/jobs/${id}/cancel`, post({}));
+}
+export function fetchPICopy(copyId: number): Promise<PICopyReport> {
+  return piFetch(`/copies/${copyId}`);
+}
+export function postPIFeedback(inspectionId: number, body: PIFeedbackIn): Promise<PIFeedback> {
+  return piFetch(`/inspections/${inspectionId}/feedback`, post(body));
+}
+// An inspection's sheet as an object URL (the request carries the sign-in).
+const piFileURLs = new Map<string, Promise<string>>();
+export function piFileURL(inspectionId: number, name: string): Promise<string> {
+  const key = `${inspectionId}|${name}`;
+  let p = piFileURLs.get(key);
+  if (!p) {
+    p = (async () => {
+      const res = await fetch(`${BASE}/v1/admin/photo-inspection/inspections/${inspectionId}/file/${encodeURIComponent(name)}`, { headers: await authHeaders() });
+      if (!res.ok) throw new Error(`${res.status}`);
+      return URL.createObjectURL(await res.blob());
+    })();
+    p.catch(() => piFileURLs.delete(key));
+    piFileURLs.set(key, p);
+  }
+  return p;
+}

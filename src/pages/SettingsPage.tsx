@@ -3,6 +3,7 @@ import { fetchSettings, saveSettings, SEALED_KIND_LABEL, type SealedKind, type A
 import { useSession } from "../lib/auth";
 import { Spinner, ErrorMsg } from "../components/Spinner";
 import EbayAccountCard from "../components/EbayAccountCard";
+import PhotoInspectionSettings from "../components/PhotoInspectionSettings";
 
 const inputCls = "bg-gray-950 border border-gray-700 rounded px-1.5 py-0.5 text-gray-200 font-mono text-right";
 
@@ -166,6 +167,8 @@ export default function SettingsPage() {
       {session && <>
         <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Accounts</h2>
         <EbayAccountCard />
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Photo inspection</h2>
+        <PhotoInspectionSettings />
       </>}
 
       <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Grading</h2>
