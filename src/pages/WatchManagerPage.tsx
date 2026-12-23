@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   decideWatchSuggestions, deleteWatchRule, fetchTrackedSets, fetchWatchAudit, fetchWatchlist, fetchWatchRules, runWatchAudit, saveWatchRule,
-  type BrowseSet, type StoredWatchRule, type WatchAuditRun, type WatchRule, type WatchRulesResult, type WatchSnap, type WatchSuggestion,
+  type BrowseSet, type StoredWatchRule, type WatchAuditRun, type WatchRule, type WatchRulesResult, type WatchSnap, type WatchAuditSuggestion,
 } from "../lib/api";
 import { Spinner } from "../components/Spinner";
 
@@ -16,7 +16,7 @@ const usd = (c?: number) => (c == null ? "—" : c >= 10000 ? `$${Math.round(c /
 const TARGET_LABEL: Record<string, string> = { raw_grade: "Raw to grade", raw_invest: "Raw to hold", psa_10: "PSA 10", cgc_10: "CGC 10", regrade: "PSA 9s (regrade)" };
 const tl = (t: string) => TARGET_LABEL[t] ?? t;
 
-function actionText(s: WatchSuggestion): { text: string; cls: string } {
+function actionText(s: WatchAuditSuggestion): { text: string; cls: string } {
   switch (s.action) {
     case "add": return { text: `Watch${s.target ? ` as ${s.target.split(",").map(tl).join(" + ")}` : ""}`, cls: "border-emerald-700 text-emerald-200 bg-emerald-950/40" };
     case "remove": return { text: "Stop watching", cls: "border-rose-800 text-rose-200 bg-rose-950/40" };
@@ -54,7 +54,7 @@ const VERDICT: Record<string, [string, string]> = {
 };
 
 function SuggestionRow({ s, picked, onPick, onDecide, busy }: {
-  s: WatchSuggestion; picked: boolean; onPick: (v: boolean) => void; onDecide: (d: "accept" | "reject", note: string) => void; busy: boolean;
+  s: WatchAuditSuggestion; picked: boolean; onPick: (v: boolean) => void; onDecide: (d: "accept" | "reject", note: string) => void; busy: boolean;
 }) {
   const [note, setNote] = useState("");
   const a = actionText(s);
@@ -177,7 +177,7 @@ function AuditSummary({ a }: { a: WatchAuditRun }) {
 }
 
 function ReviewTab({ sets }: { sets: BrowseSet[] }) {
-  const [data, setData] = useState<{ suggestions: WatchSuggestion[]; audits: WatchAuditRun[] } | null>(null);
+  const [data, setData] = useState<{ suggestions: WatchAuditSuggestion[]; audits: WatchAuditRun[] } | null>(null);
   const [err, setErr] = useState("");
   const [setF, setSetF] = useState("");
   const [actF, setActF] = useState("");
@@ -198,7 +198,7 @@ function ReviewTab({ sets }: { sets: BrowseSet[] }) {
   const rows = useMemo(() => (data?.suggestions ?? []).filter((s) =>
     (!setF || s.set_code === setF) && (!actF || s.action === actF) && (!aiF || (s.ai_verdict ?? "none") === aiF)), [data, setF, actF, aiF]);
   const bySet = useMemo(() => {
-    const m = new Map<string, WatchSuggestion[]>();
+    const m = new Map<string, WatchAuditSuggestion[]>();
     for (const s of rows) m.set(s.set_code, [...(m.get(s.set_code) ?? []), s]);
     return [...m.entries()];
   }, [rows]);
@@ -409,7 +409,7 @@ function RulesTab() {
 }
 
 function HistoryTab() {
-  const [rows, setRows] = useState<WatchSuggestion[] | null>(null);
+  const [rows, setRows] = useState<WatchAuditSuggestion[] | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => { fetchWatchAudit("decided").then((r) => setRows(r.suggestions)).catch((e) => setErr(String(e))); }, []);
   if (err) return <p className="text-xs text-red-400">{err}</p>;

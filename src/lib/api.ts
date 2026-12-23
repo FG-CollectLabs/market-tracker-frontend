@@ -2420,31 +2420,79 @@ export function runSnipePulse(sweep = false): Promise<PulseStatus> {
   return adminFetch(`/v1/admin/snipe/pulse${sweep ? "?sweep=1" : ""}`, { method: "POST" });
 }
 
+// Suggestion types (collectibles-hq#54): add a card, move its tier, remove it.
+export type SuggestionType = "add" | "move" | "remove";
+export type SuggestionConfidence = "high" | "medium" | "low";
+
 export interface WatchSuggestion {
   id: number;
   display_key: string;
   name: string;
   set_code: string;
   image_url?: string;
-  rule: "raw_window" | "under_make" | "auction_discount";
+  rule: "raw_window" | "under_make" | "auction_discount" | "tier_add" | "tier_move" | "tier_remove";
   grade: string;
   summary: string;
   score: number;
   preset?: string;
   targets: { target: string; rule_kind: string; rule_value?: number; buy_all: boolean; channels: string }[];
   created_at: string;
+  // Optional until the backend with tier suggestions is deployed.
+  type?: SuggestionType;
+  reason?: string;
+  confidence?: SuggestionConfidence;
+  confidence_note?: string;
+  current_tier?: string;
+  suggested_tier?: string;
+  profit_cents?: number; // after FanCash and combined shipping
+  runs?: number; // weekly runs in a row the condition held
 }
 
-export function fetchWatchSuggestions(): Promise<{ count: number; suggestions: WatchSuggestion[] }> {
-  return adminFetch(`/v1/admin/watch-suggestions`);
+export function fetchWatchSuggestions(
+  types: SuggestionType[] = ["add", "move", "remove"],
+): Promise<{ count: number; counts?: Partial<Record<SuggestionType, number>>; suggestions: WatchSuggestion[] }> {
+  return adminFetch(`/v1/admin/watch-suggestions?types=${types.join(",")}`);
 }
 
 export function decideWatchSuggestion(id: number, action: "accept" | "dismiss"): Promise<unknown> {
   return adminFetch(`/v1/admin/watch-suggestions/${id}/${action}`, { method: "POST" });
 }
 
-export function runWatchSuggestions(): Promise<{ proposed: number; added: number; updated: number; skipped_recently_dismissed: number; expired: number }> {
+export interface SuggestTypeCounts {
+  proposed: number;
+  added: number;
+  updated: number;
+}
+
+export interface SuggestRunReport {
+  proposed: number;
+  added: number;
+  updated: number;
+  skipped_recently_dismissed: number;
+  expired: number;
+  withdrawn?: number;
+  by_type?: Partial<Record<SuggestionType, SuggestTypeCounts>>;
+  tier_run_recorded?: boolean;
+  tier_runs?: number;
+}
+
+export function runWatchSuggestions(): Promise<SuggestRunReport> {
   return adminFetch(`/v1/admin/watch-suggestions/run`, { method: "POST" });
+}
+
+export interface ApproveResult {
+  applied: number;
+  skipped: number;
+  results: { id: number; status: "applied" | "skipped" | string; reason?: string; type?: SuggestionType; display_key?: string }[];
+}
+
+// Approve suggestions in one go: all or nothing; ones that no longer hold are skipped.
+export function approveWatchSuggestions(ids: number[]): Promise<ApproveResult> {
+  return adminFetch(`/v1/admin/watch-suggestions/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
 }
 
 // How fast a Fanatics Buy Now of a card + grade sells.
@@ -5213,7 +5261,9 @@ export interface WatchSnap {
   rarity: string; raw_cents?: number; psa9_cents?: number; psa10_cents?: number;
   score_grade_psa?: number; score_grade_cgc?: number; targets?: string[]; watched: boolean; hunting: boolean;
 }
-export interface WatchSuggestion {
+// A watch-audit suggestion (Tools › Watchlist manager); not the weekly
+// WatchSuggestion above.
+export interface WatchAuditSuggestion {
   id: number; audit_id: number; display_key: string; name: string; number: string; set_code: string; set_name: string; image_url?: string;
   list: "watch" | "hunt"; action: "add" | "remove" | "add_target" | "remove_target" | "hunt" | "unhunt"; target?: string; reason: string;
   snapshot: WatchSnap; ai_verdict?: "agree" | "disagree" | "unsure"; ai_reason?: string;
@@ -5225,7 +5275,7 @@ export interface WatchAuditRun {
   id: number; set_codes: string[]; counts: Record<string, number>; ai_summary?: string; ai_model?: string; ai_done_at?: string;
   ai_state: "none" | "queued" | "running" | "done" | "failed"; ai_error?: string; created_by?: string; created_at: string;
 }
-export function fetchWatchAudit(status: "pending" | "decided" | "all" = "pending", set = ""): Promise<{ suggestions: WatchSuggestion[]; audits: WatchAuditRun[] }> {
+export function fetchWatchAudit(status: "pending" | "decided" | "all" = "pending", set = ""): Promise<{ suggestions: WatchAuditSuggestion[]; audits: WatchAuditRun[] }> {
   const q = new URLSearchParams({ status });
   if (set) q.set("set", set);
   return adminFetch(`/v1/admin/watch-audit?${q}`);
