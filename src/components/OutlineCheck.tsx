@@ -9,18 +9,23 @@ import {
   type OutlineGeometry, type OutlineItem, type OutlineOrder, type OutlineRefusal,
   type OutlineScopeKey, type OutlineSide, type OutlineSideName,
 } from "../lib/api";
+import { useCenteringBands } from "../lib/centeringBands";
+import { affineView, applyGrab, baseDraft, draftCentering, nudgeDelta, sameQuad, type Draft, type Frame, type ViewMap } from "../lib/outlineMath";
+import { BorderInputs, CenteringReadout, LineLayer, OutlineViewsPanel, RectifiedImage, viewImageH, type Sel, type SideLines } from "./OutlineViews";
 
 // Outline check: confirm the pre-grader's lines on watchlist listing scans
 // (magenta = the card's cut, cyan = the inner border) without opening the
 // pre-grader. One at a time (keyboard: Enter, R, P, F, S, + / −, M) or a grid
 // of the scans whose lines passed the pre-grader's programmatic checks (or
-// the AI's). The lines are draggable in place (corners and edges of both);
+// the AI's). The lines are draggable in place (corners and edges of both),
+// in the picture, the edge strips and the corner views, and a grabbed handle
+// nudges with the arrow keys (#51); the centering reads live as they move.
 // a moved side is saved as a person's outline, an untouched one validated
 // (forced past the pre-grader's AI gate: a person looked). A side changed in
 // the pre-grader's editor comes back into the queue as a new outline.
 
 const HELP = "Magenta is the card's cut, cyan the inner border. Backdrop inside the magenta line, or card outside it: the cut is off.";
-const DRAG_HELP = "Hover a picture to drag the corners and edges of either line; “full photo” starts again on the whole listing photo when the crop is too far off.";
+const DRAG_HELP = "Drag the corners and edges of either line (in the picture, a strip or a corner view), or click a handle and nudge it with ← → ↑ ↓ (Shift: 10 px); “full photo” starts again on the whole listing photo when the crop is too far off.";
 
 // ---- view settings (saved) ----
 
@@ -90,11 +95,21 @@ const PREVIEW_ASPECT = 71 / 96;
 
 // photo: the whole listing photo instead of the pre-grader's crop around the
 // current outline (its aspect is the photo's own)
-export function OutlinePicture({ id, side, measurementId, height, zoom, photo = false, children }: {
-  id: number; side: OutlineSideName; measurementId: number; height: number; zoom: Zoom; photo?: boolean;
-  children?: (imgH: number, nat: { w: number; h: number }) => ReactNode;
+// rectifyWith: draw the card from the whole photo, straightened by the browser (no lines baked in,
+// the photo's own resolution), over the pre-grader's picture once it has loaded (#51)
+export function OutlinePicture({ id, side, measurementId, height, zoom, photo = false, rectifyWith, children }: {
+  id: number; side: OutlineSideName; measurementId: number; height: number; zoom: Zoom; photo?: boolean; rectifyWith?: OutlineGeometry;
+  children?: (imgH: number, nat: { w: number; h: number }, rectified: boolean) => ReactNode;
 }) {
   const [src, setSrc] = useState<string>("");
+  const [full, setFull] = useState<string>("");
+  const wantFull = !photo && !!rectifyWith;
+  useEffect(() => {
+    let live = true;
+    setFull("");
+    if (wantFull) outlinePhotoURL(id, side).then((u) => live && setFull(u)).catch(() => {});
+    return () => { live = false; };
+  }, [id, side, wantFull]);
   const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
   const [err, setErr] = useState("");
   const box = useRef<HTMLDivElement>(null);
@@ -107,6 +122,7 @@ export function OutlinePicture({ id, side, measurementId, height, zoom, photo = 
     return () => { live = false; };
   }, [id, side, measurementId, photo]);
   const aspect = photo && nat ? nat.w / nat.h : PREVIEW_ASPECT;
+  const rectified = wantFull && !!full;
   const imgH = height * zoom;
   const w = Math.round(height * aspect);
   // a new zoom keeps the middle of what was in view
@@ -141,142 +157,14 @@ export function OutlinePicture({ id, side, measurementId, height, zoom, photo = 
       <div className="relative" style={{ height: imgH, width: Math.round(imgH * aspect) }}>
         <img src={src} alt={`${side} ${photo ? "photo" : "outline"}`} style={{ height: imgH }} className="block max-w-none select-none" draggable={false}
           onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
-        {nat && children?.(imgH, nat)}
+        {rectified && rectifyWith && (() => {
+          const g = rectifyWith, k = imgH / (g.card_h_mm + 2 * g.margin_mm);
+          const r = { x0: -g.margin_mm, y0: -g.margin_mm, x1: g.card_w_mm + g.margin_mm, y1: g.card_h_mm + g.margin_mm };
+          return <RectifiedImage src={full} H={viewImageH(g, r, k, k)} w={Math.round(imgH * aspect)} h={imgH} pixelated={zoom >= 3} />;
+        })()}
+        {nat && children?.(imgH, nat, rectified)}
       </div>
     </div>
-  );
-}
-
-// ---- the lines, draggable: the cut's and the inner border's corners and edges ----
-
-type Pt = [number, number];
-type Quad = [Pt, Pt, Pt, Pt]; // TL TR BR BL
-type Frame = "preview" | "photo"; // the preview's card mm | the whole photo's px
-type Draft = { cut: Quad; inner: Quad };
-type Grab = { q: "cut" | "inner"; kind: "corner" | "edge"; i: number };
-
-const quadOf = (ps: [number, number][]) => ps.slice(0, 4).map((p) => [p[0], p[1]] as Pt) as Quad;
-
-function baseDraft(g: OutlineGeometry, frame: Frame): Draft {
-  if (frame === "photo") return { cut: quadOf(g.outer_quad_px), inner: quadOf(g.inner_quad_px) };
-  const W = g.card_w_mm, H = g.card_h_mm;
-  const i = g.inner_mm ?? { left: 3, right: 3, top: 3, bottom: 3 }; // not measured: a guess to drag into place
-  return {
-    cut: [[0, 0], [W, 0], [W, H], [0, H]],
-    inner: [[i.left, i.top], [W - i.right, i.top], [W - i.right, H - i.bottom], [i.left, H - i.bottom]],
-  };
-}
-
-const sameQuad = (a: Quad, b: Quad, tol: number) => a.every((p, i) => Math.abs(p[0] - b[i][0]) <= tol && Math.abs(p[1] - b[i][1]) <= tol);
-
-// the projective map taking src[i] to dst[i]
-function homography(src: Quad, dst: Quad): number[] {
-  const A: number[][] = [];
-  for (let i = 0; i < 4; i++) {
-    const [x, y] = src[i], [u, v] = dst[i];
-    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u], [0, 0, 0, x, y, 1, -v * x, -v * y, v]);
-  }
-  for (let c = 0; c < 8; c++) {
-    let p = c;
-    for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
-    [A[c], A[p]] = [A[p], A[c]];
-    for (let r = 0; r < 8; r++) {
-      if (r === c || A[c][c] === 0) continue;
-      const f = A[r][c] / A[c][c];
-      for (let k = c; k < 9; k++) A[r][k] -= f * A[c][k];
-    }
-  }
-  return [...A.map((row, i) => row[8] / row[i]), 1];
-}
-const mapH = (h: number[], x: number, y: number): Pt => {
-  const w = h[6] * x + h[7] * y + h[8];
-  return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w];
-};
-const CARD: Quad = [[0, 0], [63, 0], [63, 88], [0, 88]];
-
-// centering from the draft, as the grader reads it (left share / top share),
-// the inner corners taken into the card's frame
-function draftCentering(d: Draft) {
-  const h = homography(d.cut, CARD);
-  const m = d.inner.map(([x, y]) => mapH(h, x, y));
-  const l = (m[0][0] + m[3][0]) / 2, r = 63 - (m[1][0] + m[2][0]) / 2;
-  const t = (m[0][1] + m[1][1]) / 2, b = 88 - (m[3][1] + m[2][1]) / 2;
-  return { lr: (100 * l) / (l + r), tb: (100 * t) / (t + b), ok: l > 0 && r > 0 && t > 0 && b > 0 };
-}
-
-// k, off: frame → picture px = (v + off) · k
-function LineEditor({ draft, setDraft, k, off, edited, photo }: {
-  draft: Draft; setDraft: (d: Draft) => void; k: number; off: number; edited: boolean; photo: boolean;
-}) {
-  const drag = useRef<{ grab: Grab; x: number; y: number; d: Draft } | null>(null);
-  const dragged = useRef(false);
-  const [hover, setHover] = useState(false);
-  const [held, setHeld] = useState(false);
-  const svg = useRef<SVGSVGElement>(null);
-  const at = (e: React.PointerEvent): Pt => {
-    const r = svg.current!.getBoundingClientRect();
-    return [(e.clientX - r.left) / k - off, (e.clientY - r.top) / k - off];
-  };
-  const start = (grab: Grab) => (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
-    e.stopPropagation(); e.preventDefault();
-    const [x, y] = at(e);
-    drag.current = { grab, x, y, d: draft };
-    dragged.current = false;
-    setHeld(true);
-    svg.current!.setPointerCapture(e.pointerId);
-  };
-  const move = (e: React.PointerEvent) => {
-    const s = drag.current;
-    if (!s) return;
-    const [x, y] = at(e);
-    const dx = x - s.x, dy = y - s.y;
-    if (Math.abs(dx) + Math.abs(dy) > 0) dragged.current = true;
-    const q = s.d[s.grab.q].map((p) => [...p] as Pt) as Quad;
-    const i = s.grab.i;
-    if (s.grab.kind === "corner") {
-      q[i] = [s.d[s.grab.q][i][0] + dx, s.d[s.grab.q][i][1] + dy];
-    } else { // an edge moves square to itself
-      const a = s.d[s.grab.q][i], b = s.d[s.grab.q][(i + 1) % 4];
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      const nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
-      const t = dx * nx + dy * ny;
-      for (const j of [i, (i + 1) % 4]) q[j] = [s.d[s.grab.q][j][0] + t * nx, s.d[s.grab.q][j][1] + t * ny];
-    }
-    setDraft({ ...s.d, [s.grab.q]: q });
-  };
-  const end = () => { drag.current = null; setHeld(false); };
-  const P = (q: Quad) => q.map(([x, y]) => [(x + off) * k, (y + off) * k] as Pt);
-  const cut = P(draft.cut), inner = P(draft.inner);
-  // the cropped preview draws the measured lines itself: the draft's lines
-  // show (dashed) once moved; on the whole photo they're the only lines
-  const cutColor = photo ? "#e879f9" : "#facc15", innerColor = photo ? "#22d3ee" : "#a3e635";
-  const R = 6;
-  const handles = (q: Pt[], which: "cut" | "inner", color: string) => [
-    ...q.map((p, i) => (
-      <circle key={`${which}c${i}`} data-handle="1" cx={p[0]} cy={p[1]} r={R} fill={color} fillOpacity={0.15} stroke={color} strokeWidth={1.5}
-        style={{ cursor: "move" }} onPointerDown={start({ q: which, kind: "corner", i })} />
-    )),
-    ...q.map((p, i) => {
-      const n = q[(i + 1) % 4];
-      return (
-        <rect key={`${which}e${i}`} data-handle="1" x={(p[0] + n[0]) / 2 - R / 1.5} y={(p[1] + n[1]) / 2 - R / 1.5} width={R * 1.33} height={R * 1.33}
-          fill={color} fillOpacity={0.15} stroke={color} strokeWidth={1.5} style={{ cursor: i % 2 ? "ew-resize" : "ns-resize" }}
-          onPointerDown={start({ q: which, kind: "edge", i })} />
-      );
-    }),
-  ];
-  const lines = photo || edited;
-  return (
-    <svg ref={svg} className="absolute inset-0" width="100%" height="100%"
-      onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}
-      onPointerMove={move} onPointerUp={end} onPointerCancel={end}
-      onClick={(e) => { if (dragged.current) { e.stopPropagation(); dragged.current = false; } }}>
-      {lines && <polygon points={inner.map((p) => p.join(",")).join(" ")} fill="none" stroke={innerColor} strokeWidth={1.5} strokeDasharray={photo ? undefined : "6 4"} />}
-      {lines && <polygon points={cut.map((p) => p.join(",")).join(" ")} fill="none" stroke={cutColor} strokeWidth={1.5} strokeDasharray={photo ? undefined : "6 4"} />}
-      {(hover || held) && handles(inner, "inner", innerColor)}
-      {(hover || held) && handles(cut, "cut", cutColor)}
-    </svg>
   );
 }
 
@@ -285,6 +173,7 @@ function LineEditor({ draft, setDraft, k, off, edited, photo }: {
 type SideEd = { g: OutlineGeometry | null; frame: Frame; draft: Draft | null; err: string; busy: boolean };
 const BLANK: SideEd = { g: null, frame: "preview", draft: null, err: "", busy: false };
 const edKey = (id: number, side: OutlineSideName) => `${id}|${side}`;
+const keyOfView = (view: string) => view.split("|").slice(0, 2).join("|"); // "id|side|view" → the side's key
 
 // a side is edited once its lines moved, or it's drawn on the whole photo
 function isEdited(s?: SideEd): boolean {
@@ -299,8 +188,14 @@ function useEditors() {
   const ref = useRef(eds);
   ref.current = eds;
   const asked = useRef(new Set<string>());
+  // the grabbed handle (kept after the pointer lets go, for the arrow keys) and each view's map
+  const [sel, setSel] = useState<Sel>(null);
+  const selRef = useRef(sel);
+  selRef.current = sel;
+  const maps = useRef(new Map<string, ViewMap>());
+  const register = useCallback((view: string, map: ViewMap) => { maps.current.set(view, map); }, []);
   const patch = useCallback((key: string, f: (s: SideEd) => SideEd) => setEds((e) => ({ ...e, [key]: f(e[key] ?? BLANK) })), []);
-  // the side's geometry, fetched once (eagerly one at a time, on hover in the grid)
+  // the side's geometry, fetched once (eagerly one at a time; in the grid when a tile comes into view)
   const ensure = useCallback((id: number, side: OutlineSideName, again = false) => {
     const key = edKey(id, side);
     if (asked.current.has(key) && !again) return;
@@ -310,16 +205,34 @@ function useEditors() {
       .catch((err) => { asked.current.delete(key); patch(key, (s) => ({ ...s, err: String(err), busy: false })); });
   }, [patch]);
   const setDraft = useCallback((key: string, d: Draft) => patch(key, (s) => ({ ...s, draft: d, err: "" })), [patch]);
-  const setFrame = useCallback((key: string, frame: Frame) => patch(key, (s) => ({ ...s, frame, draft: s.g ? baseDraft(s.g, frame) : null, err: "" })), [patch]);
+  const unselect = useCallback((keys: string[]) => setSel((s) => (s && keys.includes(keyOfView(s.view)) ? null : s)), []);
+  const setFrame = useCallback((key: string, frame: Frame) => {
+    unselect([key]);
+    patch(key, (s) => ({ ...s, frame, draft: s.g ? baseDraft(s.g, frame) : null, err: "" }));
+  }, [patch, unselect]);
   const reset = useCallback((key: string) => setFrame(key, "preview"), [setFrame]);
   const drop = useCallback((keys: string[]) => {
     keys.forEach((k) => asked.current.delete(k));
+    unselect(keys);
     setEds((e) => {
       const n = { ...e };
       keys.forEach((k) => delete n[k]);
       return n;
     });
-  }, []);
+  }, [unselect]);
+  // an arrow key moves the grabbed handle 1 px of the view it was grabbed in (10 with Shift), Escape
+  // lets go. True: the key was the nudge's (the page mustn't scroll).
+  const nudge = useCallback((e: KeyboardEvent): boolean => {
+    const s = selRef.current;
+    if (!s) return false;
+    if (e.key === "Escape") { setSel(null); return true; }
+    if (!e.key.startsWith("Arrow")) return false;
+    const key = keyOfView(s.view), map = maps.current.get(s.view), d = ref.current[key]?.draft;
+    if (!map || !d) return true;
+    const delta = nudgeDelta(e.key, e.shiftKey, s.grab, map, d);
+    if (delta) setDraft(key, applyGrab(d, s.grab, map, delta));
+    return true;
+  }, [setDraft]);
   // save an edited side as a person's outline; false = refused (the reason on the side)
   const save = useCallback(async (id: number, side: OutlineSideName): Promise<boolean> => {
     const key = edKey(id, side);
@@ -341,7 +254,7 @@ function useEditors() {
       return false;
     }
   }, [patch, drop, ensure]);
-  return { eds, ensure, setDraft, setFrame, reset, drop, save };
+  return { eds, ensure, setDraft, setFrame, reset, drop, save, sel, select: setSel, register, nudge };
 }
 type Editors = ReturnType<typeof useEditors>;
 
@@ -360,35 +273,96 @@ function CheckLabel({ s }: { s: OutlineSide }) {
   return <span className="text-emerald-300/80" title="The pre-grader's own checks (template, catalog image, card shape) found nothing off">checks passed</span>;
 }
 
-// a side's picture with its lines draggable (hover to see the handles)
-function SideView({ it, s, E, height, zoom, eager, onEdit }: {
-  it: OutlineItem; s: OutlineSide; E: Editors; height: number; zoom: Zoom; eager: boolean; onEdit?: () => void;
+// the main view's map: the preview's card mm (or, on the whole photo, its px) → the picture's px
+function mainMap(g: OutlineGeometry, photo: boolean, imgH: number, nat: { w: number; h: number }): ViewMap {
+  if (photo) return affineView({ x0: 0, y0: 0, x1: nat.w, y1: nat.h }, imgH / nat.h, imgH / nat.h);
+  const k = imgH / (g.card_h_mm + 2 * g.margin_mm);
+  return affineView({ x0: -g.margin_mm, y0: -g.margin_mm, x1: g.card_w_mm + g.margin_mm, y1: g.card_h_mm + g.margin_mm }, k, k);
+}
+
+// a side's picture with its lines draggable (the handles show without hovering). rectify: the
+// straightened whole photo instead of the pre-grader's picture (one at a time, and the open tile).
+// In the grid the side's lines load when its tile comes into view or is touched.
+function SideView({ it, s, E, height, zoom, eager, rectify = false, onEdit, onGrab }: {
+  it: OutlineItem; s: OutlineSide; E: Editors; height: number; zoom: Zoom; eager: boolean; rectify?: boolean; onEdit?: () => void; onGrab?: () => void;
 }) {
   const key = edKey(it.id, s.side);
   const ed = E.eds[key];
   const { ensure } = E;
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => { if (eager) ensure(it.id, s.side); }, [eager, ensure, it.id, s.side]);
+  useEffect(() => {
+    const el = box.current;
+    if (eager || !el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) ensure(it.id, s.side); });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [eager, ensure, it.id, s.side]);
   const photo = ed?.frame === "photo";
   const g = ed?.g;
   return (
-    <div onPointerEnter={() => ensure(it.id, s.side)}>
-      <OutlinePicture id={it.id} side={s.side} measurementId={g?.measurement_id ?? s.measurement_id} height={height} zoom={zoom} photo={photo}>
-        {g && ed.draft ? (imgH, nat) => (
-          <LineEditor draft={ed.draft!} edited={isEdited(ed)} photo={photo}
-            k={photo ? imgH / nat.h : imgH / (g.card_h_mm + 2 * g.margin_mm)} off={photo ? 0 : g.margin_mm}
-            setDraft={(d) => { E.setDraft(key, d); onEdit?.(); }} />
+    <div ref={box} onPointerEnter={() => ensure(it.id, s.side)} onPointerDown={() => ensure(it.id, s.side)}>
+      <OutlinePicture id={it.id} side={s.side} measurementId={g?.measurement_id ?? s.measurement_id} height={height} zoom={zoom} photo={photo}
+        rectifyWith={rectify && g ? g : undefined}>
+        {g && ed.draft ? (imgH, nat, rectified) => (
+          <LineLayer view={`${key}|main`} base={baseDraft(g, ed.frame)} draft={ed.draft!} map={mainMap(g, photo, imgH, nat)}
+            originals={photo || rectified} sel={E.sel} register={E.register}
+            onSelect={E.select} onRelease={onGrab}
+            onDraft={(d) => { E.setDraft(key, d); onEdit?.(); }} />
         ) : undefined}
       </OutlinePicture>
     </div>
   );
 }
 
-// under a side: full photo / reset, the draft's centering, its trouble
+// under a side: its live centering (Left / Right, Top / Bottom, the PSA 10 band, the margin)
+function SideReadout({ it, s, E, compact }: { it: OutlineItem; s: OutlineSide; E: Editors; compact?: boolean }) {
+  const cb = useCenteringBands(it.display_key);
+  const ed = E.eds[edKey(it.id, s.side)];
+  if (!ed?.g || !ed.draft) return null;
+  const psa = cb?.psa_10;
+  return <CenteringReadout g={ed.g} base={baseDraft(ed.g, ed.frame)} draft={ed.draft} compact={compact}
+    bands={{ lr: psa?.[`${s.side}_lr`], tb: psa?.[`${s.side}_tb`] }} />;
+}
+
+// a side's typed border widths (R9)
+function SideBorders({ it, s, E }: { it: OutlineItem; s: OutlineSide; E: Editors }) {
+  const key = edKey(it.id, s.side);
+  const ed = E.eds[key];
+  if (!ed?.g || !ed.draft) return null;
+  return <BorderInputs draft={ed.draft} onChange={(d) => E.setDraft(key, d)} />;
+}
+
+// the photos for the strips and corner views, once the sides' lines have loaded
+function usePhotos(id: number, sides: OutlineSideName[], on: boolean): Partial<Record<OutlineSideName, string>> {
+  const [src, setSrc] = useState<Partial<Record<OutlineSideName, string>>>({});
+  const k = sides.join(",");
+  useEffect(() => {
+    let live = true;
+    setSrc({});
+    if (on) k.split(",").forEach((sd) => { outlinePhotoURL(id, sd as OutlineSideName).then((u) => live && setSrc((x) => ({ ...x, [sd]: u }))).catch(() => {}); });
+    return () => { live = false; };
+  }, [id, k, on]);
+  return src;
+}
+
+// the 8 edge strips or corner views of an item's sides (R1, R3)
+function ItemViews({ it, E }: { it: OutlineItem; E: Editors }) {
+  const photos = usePhotos(it.id, it.sides.map((s) => s.side), true);
+  const sides: SideLines[] = it.sides.flatMap((s) => {
+    const key = edKey(it.id, s.side), ed = E.eds[key];
+    if (!ed?.g || !ed.draft) return [];
+    return [{ key, label: s.side, g: ed.g, frame: ed.frame, base: baseDraft(ed.g, ed.frame), draft: ed.draft, photo: photos[s.side], setDraft: (d: Draft) => E.setDraft(key, d) }];
+  });
+  if (sides.length === 0) return null;
+  return <OutlineViewsPanel prefix="outlineCheck" sides={sides} sel={E.sel} onSelect={E.select} register={E.register} />;
+}
+
+// under a side: full photo / reset, its trouble
 function SideTools({ it, s, E, small }: { it: OutlineItem; s: OutlineSide; E: Editors; small?: boolean }) {
   const key = edKey(it.id, s.side);
   const ed = E.eds[key];
   const edited = isEdited(ed);
-  const c = ed?.draft && edited ? draftCentering(ed.draft) : null;
   const btn = small ? "text-[11px] px-1.5 py-0.5" : "text-xs px-2 py-0.5";
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs" onClick={(e) => e.stopPropagation()}>
@@ -399,7 +373,6 @@ function SideTools({ it, s, E, small }: { it: OutlineItem; s: OutlineSide; E: Ed
       </button>
       {edited && <button onClick={() => E.reset(key)} className={`${btn} rounded border border-gray-700 text-gray-300 hover:bg-gray-800`}>reset</button>}
       {edited && <span className="text-yellow-200">moved</span>}
-      {c && <span className={c.ok ? "text-gray-300" : "text-rose-300"}>≈ {c.ok ? `${c.lr.toFixed(1)} / ${c.tb.toFixed(1)}` : "inner border outside the cut"}</span>}
       {ed?.g && !ed.g.inner_mm && !edited && <span className="text-amber-300">no inner border measured: drag the green lines into place</span>}
       {ed?.busy && <span className="text-gray-400">saving…</span>}
       {ed?.err && <span className="text-rose-300">{ed.err}</span>}
@@ -503,7 +476,10 @@ export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProp
   // the next item's pictures load while this one is checked
   useEffect(() => {
     const nx = items?.[1];
-    nx?.sides.forEach((s) => { void outlineImageURL(nx.id, s.side, s.measurement_id).catch(() => {}); });
+    nx?.sides.forEach((s) => {
+      void outlineImageURL(nx.id, s.side, s.measurement_id).catch(() => {});
+      void outlinePhotoURL(nx.id, s.side).catch(() => {});
+    });
   }, [items]);
 
   const { drop } = E;
@@ -557,6 +533,7 @@ export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProp
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (E.nudge(e)) { e.preventDefault(); return; }
       if (e.key === "Enter") { e.preventDefault(); if (cur) void confirm(cur.sides.map((s) => s.side)); }
       else if ((e.key === "r" || e.key === "R") && cur) cur.sides.forEach((s) => E.reset(edKey(cur.id, s.side)));
       else if ((e.key === "p" || e.key === "P") && cur) {
@@ -585,7 +562,7 @@ export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProp
         {cur && <ListingLine it={cur} />}
         <button onClick={onStop} className="ml-auto px-2 py-1 rounded border border-gray-700 text-gray-300 hover:bg-gray-800 text-sm">Stop</button>
       </div>
-      <p className="text-xs text-gray-400">{HELP} {DRAG_HELP} Enter confirms (saving any lines you moved), R resets, P switches to the full photo, F opens the pre-grader, S skips.</p>
+      <p className="text-xs text-gray-400">{HELP} {DRAG_HELP} Enter confirms (saving any lines you moved), R resets, P switches to the full photo, F opens the pre-grader, S skips, Esc lets go of a handle.</p>
       <ViewControls v={v} />
       {err && <p className="text-sm text-rose-300">{err}</p>}
       {!items ? <p className="text-sm text-gray-500">Loading…</p> : !cur ? (
@@ -602,7 +579,9 @@ export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProp
                     <CheckLabel s={s} />
                     {s.lr != null && s.tb != null && <span className="text-gray-500">{s.lr.toFixed(1)} / {s.tb.toFixed(1)}</span>}
                   </div>
-                  <SideView it={cur} s={s} E={E} height={v.height} zoom={v.zoom} eager />
+                  <SideView it={cur} s={s} E={E} height={v.height} zoom={v.zoom} eager rectify />
+                  <SideReadout it={cur} s={s} E={E} />
+                  <SideBorders it={cur} s={s} E={E} />
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     {cur.sides.length > 1 && (
                       <button disabled={busy} onClick={() => void confirm([s.side])}
@@ -615,6 +594,7 @@ export function OutlineRun({ order, onStop, scope, label, onConfirmed }: RunProp
               );
             })}
           </div>
+          <ItemViews it={cur} E={E} />
           {cur.confirmed.length > 0 && <p className="text-xs text-gray-500">Already confirmed: {cur.confirmed.join(", ")}</p>}
           {refused && <Refusals r={{ sides: refused }} />}
           <div className="flex flex-wrap items-center gap-2">
@@ -649,6 +629,7 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
   const [aside, setAside] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [open, setOpen] = useState<number | null>(null); // the one tile with the strips and corner views (R6)
 
   const load = useCallback(async (refresh = false) => {
     try {
@@ -669,11 +650,12 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (E.nudge(e)) { e.preventDefault(); return; }
       v.zoomKey(e.key);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [v]);
+  }, [v, E]);
 
   const ticked = useMemo(() => (items ?? []).filter((x) => state[x.id]?.ticked && !state[x.id]?.done && x.sides.length > 0), [items, state]);
 
@@ -736,7 +718,8 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
           <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Math.round(2 * tileH * PREVIEW_ASPECT + 40)}px), 1fr))` }}>
             {items.map((it) => {
               const st = state[it.id] ?? { ticked: it.grid_ok };
-              const big = it.sides.some((s) => E.eds[edKey(it.id, s.side)]?.frame === "photo");
+              const isOpen = open === it.id;
+              const big = isOpen || it.sides.some((s) => E.eds[edKey(it.id, s.side)]?.frame === "photo");
               const edited = it.sides.some((s) => isEdited(E.eds[edKey(it.id, s.side)]));
               const toggle = () => !st.done && !busy && setState((s) => ({ ...s, [it.id]: { ticked: !st.ticked } }));
               const tick = () => !st.done && !st.ticked && setState((s) => ({ ...s, [it.id]: { ticked: true } }));
@@ -748,6 +731,11 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
                     <span className="truncate text-gray-200">{it.name} #{it.number}</span>
                     {st.done && <span className="text-emerald-300">confirmed</span>}
                     {edited && !st.done && <span className="text-yellow-200">moved: saved on confirm</span>}
+                    {!st.done && (
+                      <button onClick={(e) => { e.stopPropagation(); setOpen(isOpen ? null : it.id); }}
+                        className="ml-auto px-1.5 py-0.5 rounded border border-gray-700 text-[11px] text-gray-300 hover:bg-gray-800"
+                        title="Enlarge this tile, with its edge strips and corner views">{isOpen ? "close" : "open ⤢"}</button>
+                    )}
                   </div>
                   {!it.grid_ok && !st.done && (
                     <div className="flex flex-wrap gap-2 text-[11px]">{it.sides.map((s) => <span key={s.side}><span className="capitalize text-gray-400">{s.side}</span> <CheckLabel s={s} /></span>)}</div>
@@ -755,11 +743,15 @@ export function OutlineGrid({ order, onStop, scope, label, onConfirmed }: RunPro
                   <div className="flex flex-wrap gap-2">
                     {it.sides.map((s) => (
                       <div key={s.side} className="space-y-1">
-                        <SideView it={it} s={s} E={E} height={big ? bigH : tileH} zoom={1} eager={false} onEdit={tick} />
+                        <SideView it={it} s={s} E={E} height={big ? bigH : tileH} zoom={1} eager={false} rectify={isOpen} onEdit={tick}
+                          onGrab={() => setOpen(it.id)} />
+                        {!st.done && <SideReadout it={it} s={s} E={E} compact={!isOpen} />}
+                        {!st.done && isOpen && <SideBorders it={it} s={s} E={E} />}
                         {!st.done && <SideTools it={it} s={s} E={E} small />}
                       </div>
                     ))}
                   </div>
+                  {isOpen && !st.done && <ItemViews it={it} E={E} />}
                   <div className="flex flex-wrap items-center gap-2"><ListingLine it={it} />
                     <a href={it.editor_url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="text-xs text-gray-400 hover:text-gray-200">pre-grader ↗</a>
                   </div>

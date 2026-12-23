@@ -5419,6 +5419,9 @@ export interface OutlineGeometry {
   card_w_mm: number; card_h_mm: number; margin_mm: number; preview_h_px: number;
   // on the whole listing photo, in its pixels, TL TR BR BL (inner: a 3 mm guess while inner_mm is null)
   outer_quad_px: [number, number][]; inner_quad_px: [number, number][];
+  // for the readout's margin of error (#51; optional until the backend has them): mm per pixel of the
+  // photo and the engine's confidence in the lines, 0..1 (absent: 1)
+  mm_per_px?: number; confidence?: number;
 }
 export function fetchOutlineGeometry(id: number, side: OutlineSideName): Promise<OutlineGeometry> {
   return adminFetch(`/v1/admin/outline-check/${id}/geometry?side=${side}`);
