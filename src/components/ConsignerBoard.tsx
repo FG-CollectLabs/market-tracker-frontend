@@ -234,7 +234,7 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
               && (!l.grade_odds?.ai || ["not_checked", "failed", "skipped", "limited"].includes(l.grade_odds.ai.state))).map((l) => l.listing_id)} />
             <AIReady listingIds={rows.filter((l) => l.grade_odds?.ai?.state === "ready").map((l) => l.listing_id)} />
             <OutlineFilter value={outlineF} onChange={setOutlineF} />
-            <OutlineScope label="Consigner board" listings={rows.filter((l) => l.grade_odds).map((l) => ({ source: "ebay", listing_id: l.listing_id }))} />
+            <OutlineScope ai label="Consigner board" listings={rows.filter((l) => l.grade_odds).map((l) => ({ source: "ebay", listing_id: l.listing_id }))} />
           </div>
 
           {expedite.length > 0 && (
