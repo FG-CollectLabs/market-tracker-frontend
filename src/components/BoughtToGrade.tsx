@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { fetchBought, markBought, recordOutcome, type AdjEV, type BoughtCopy, type BoughtReport, type GradeOdds } from "../lib/api";
+import { fetchBought, markBought, recordOutcome, updateBought, type AdjEV, type Assumption, type BoughtCopy, type BoughtReport, type GradeOdds, type GraderProfit, type RejectRates } from "../lib/api";
+import { basisLabel, formatAssumption, needsLabel, parseCents, pct, snapshotOdds } from "../lib/boughtLearn";
 import { Spinner, ErrorMsg } from "./Spinner";
 import GradeOddsBadge from "./GradeOddsBadge";
 
@@ -19,8 +20,9 @@ const GRADE_ORDER: Record<string, string[]> = {
 
 // "Bought" on a raw listing (or a pre-graded copy): asks the price, then
 // marks it. A listing never pre-graded is sent to the predictor first.
-export function BoughtButton({ listingId, oddsId, priceCents, shown, initial }: {
+export function BoughtButton({ listingId, oddsId, priceCents, shown, initial, profit, tier }: {
   listingId?: string; oddsId?: number; priceCents?: number; shown?: { adj_ev?: AdjEV; odds?: GradeOdds }; initial?: boolean;
+  profit?: GraderProfit; tier?: string; // what's on screen: frozen in the snapshot as shown
 }) {
   const [open, setOpen] = useState(false);
   const [price, setPrice] = useState(priceCents != null ? (priceCents / 100).toFixed(2) : "");
@@ -39,7 +41,8 @@ export function BoughtButton({ listingId, oddsId, priceCents, shown, initial }: 
     try {
       const c = Math.round(parseFloat(price) * 100);
       await markBought({ listing_id: listingId, odds_id: oddsId, bought, price_cents: bought && c > 0 ? c : undefined,
-        shown: bought ? { adj_ev: shown?.adj_ev, psa10_p: shown?.odds?.psa10_p, snapshot_version: shown?.odds?.snapshot_version } : undefined });
+        shown: bought ? { adj_ev: shown?.adj_ev, psa10_p: shown?.odds?.psa10_p, snapshot_version: shown?.odds?.snapshot_version,
+          expected_profit_cents: profit?.profit_cents, suggested_tier: tier } : undefined });
       setDone(bought); setOpen(false);
     } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   };
@@ -90,7 +93,7 @@ export default function BoughtToGrade() {
         bought from the Hunt list, a watch hit or a card page; enter the grade here when it's back. Both go to the pre-grader: raw copies
         measured before grading, with their real grade, are what make its odds better.
       </p>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div className={tile}><div className="text-gray-500">Bought</div><div className="text-lg text-white tabular-nums">{s.bought}</div><div className="text-gray-500">{s.bought - s.graded} awaiting a grade</div></div>
         <div className={tile}><div className="text-gray-500">Graded</div><div className="text-lg text-white tabular-nums">{s.graded}</div><div className="text-gray-500">{s.psa_graded} by PSA with measured odds</div></div>
         <div className={tile}>
@@ -103,7 +106,10 @@ export default function BoughtToGrade() {
           <div className="text-lg text-white tabular-nums">{s.psa_brier != null ? s.psa_brier.toFixed(3) : "–"}</div>
           <div className="text-gray-500">lower is better; 0.25 is a coin flip</div>
         </div>
+        {rep.reject_rates && <RejectTile r={rep.reject_rates} />}
       </div>
+      {rep.reject_rates && rep.reject_rates.sellers.length > 0 && <SellerTable r={rep.reject_rates} />}
+      {rep.assumptions && rep.assumptions.length > 0 && <AssumptionsTable as={rep.assumptions} />}
       <div className="inline-flex rounded border border-gray-700 overflow-hidden text-xs" role="group">
         {([["awaiting", "Awaiting a grade"], ["graded", "Graded"], ["all", "All"]] as const).map(([k, l]) => (
           <button key={k} onClick={() => setShow(k)} aria-pressed={show === k}
@@ -121,8 +127,12 @@ export default function BoughtToGrade() {
                 <th className="py-2 px-2 font-medium">Bought</th>
                 <th className="py-2 px-2 font-medium text-right">Paid</th>
                 <th className="py-2 px-2 font-medium">Pre-grade</th>
-                <th className="py-2 px-2 font-medium text-right" title="The adjusted EV you saw when you bought it">EV then</th>
+                <th className="py-2 px-2 font-medium" title="Tier, expected profit and P(10) shown when you marked it bought">Shown</th>
                 <th className="py-2 px-3 font-medium">Grade</th>
+                <th className="py-2 px-2 font-medium text-right" title="What it cost you delivered. Blank: the price paid">Landed</th>
+                <th className="py-2 px-2 font-medium">Gradable</th>
+                <th className="py-2 px-2 font-medium text-right" title="What the graded copy sold for">Sale</th>
+                <th className="py-2 px-2 font-medium text-right" title="Sale − landed − grading fee and shipping − selling fee, at today's settings">Actual profit</th>
               </tr>
             </thead>
             <tbody>{rows.map((c) => <Row key={c.odds.id} c={c} grades={rep.grades} onSaved={load} />)}</tbody>
@@ -135,6 +145,8 @@ export default function BoughtToGrade() {
 
 function Row({ c, grades, onSaved }: { c: BoughtCopy; grades: BoughtReport["grades"]; onSaved: () => void }) {
   const ev = c.shown?.adj_ev?.ev_cents;
+  const learn = c.has_snapshot !== undefined; // an older backend sends none of the results
+  const save = (body: Parameters<typeof updateBought>[1]) => updateBought(c.odds.id, body).then(onSaved);
   return (
     <Fragment>
       <tr className="border-t border-gray-800 align-top">
@@ -156,7 +168,7 @@ function Row({ c, grades, onSaved }: { c: BoughtCopy; grades: BoughtReport["grad
         </td>
         <td className="py-1.5 px-2 text-right tabular-nums text-gray-200">{usd(c.bought_cents)}</td>
         <td className="py-1.5 px-2"><GradeOddsBadge o={c.odds} compact /></td>
-        <td className={`py-1.5 px-2 text-right tabular-nums ${ev == null ? "text-gray-600" : ev >= 0 ? "text-green-300" : "text-red-300"}`}>{usd(ev)}</td>
+        <td className="py-1.5 px-2 whitespace-nowrap"><Shown c={c} ev={ev} /></td>
         <td className="py-1.5 px-3">
           {c.outcome ? (
             <span className="inline-flex items-center gap-1.5">
@@ -168,6 +180,18 @@ function Row({ c, grades, onSaved }: { c: BoughtCopy; grades: BoughtReport["grad
             </span>
           ) : <OutcomeForm id={c.odds.id} grades={grades} onSaved={onSaved} />}
         </td>
+        {learn ? (
+          <>
+            <td className="py-1.5 px-2 text-right">
+              <CentsCell value={c.landed_cents} marked={!!c.landed_override} title={c.landed_override ? "Your landed cost (blank to go back to the price paid)" : "The price paid"}
+                onSave={(v) => save({ landed_cents: v })} />
+            </td>
+            <td className="py-1.5 px-2"><GradableCell c={c} onSave={(v) => save({ gradable: v })} /></td>
+            <td className="py-1.5 px-2 text-right"><CentsCell value={c.sale_cents} title="Sale price of the graded copy" onSave={(v) => save({ sale_cents: v })} /></td>
+            <td className={`py-1.5 px-2 text-right tabular-nums ${c.actual_profit_cents == null ? "text-gray-600" : c.actual_profit_cents >= 0 ? "text-green-300" : "text-red-300"}`}
+              title={c.actual_profit_note || undefined}>{usd(c.actual_profit_cents)}</td>
+          </>
+        ) : <td colSpan={4} className="py-1.5 px-2 text-gray-600">–</td>}
       </tr>
     </Fragment>
   );
@@ -199,5 +223,160 @@ function OutcomeForm({ id, grades, onSaved }: { id: number; grades: BoughtReport
       }} className="px-2 py-0.5 rounded bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-50">{busy ? "saving…" : "Save grade"}</button>
       {err && <span className="text-red-300">{err}</span>}
     </span>
+  );
+}
+
+// Shown: what the tracker predicted when the copy was bought (the snapshot),
+// or the EV seen then for copies bought before snapshots were kept.
+function Shown({ c, ev }: { c: BoughtCopy; ev?: number }) {
+  const s = c.snapshot;
+  if (!s) {
+    return (
+      <span className="text-gray-600" title={ev != null ? "Bought before snapshots were kept; the adjusted EV seen then" : "Bought before snapshots were kept"}>
+        no snapshot{ev != null && <span className={ev >= 0 ? " text-green-300/70" : " text-red-300/70"}> · EV {usd(ev)}</span>}
+      </span>
+    );
+  }
+  const p = s.expected_profit_cents;
+  return (
+    <span className="inline-flex items-center gap-1.5 tabular-nums" title={`Taken ${new Date(s.taken_at).toLocaleString()}${s.profit_basis ? ` · profit from ${s.profit_basis}` : ""}${s.reject_rate != null ? ` · reject rate ${pct(s.reject_rate)}` : ""}`}>
+      {s.suggested_tier && <span className="px-1 rounded border border-gray-700 text-gray-200">{s.suggested_tier}</span>}
+      <span className={p == null ? "text-gray-600" : p >= 0 ? "text-green-300" : "text-red-300"}>{usd(p)}</span>
+      <span className="text-gray-400">{snapshotOdds(c)}</span>
+    </span>
+  );
+}
+
+// CentsCell: an amount edited in place. Blank saves null (clears it).
+function CentsCell({ value, marked, title, onSave }: { value?: number; marked?: boolean; title?: string; onSave: (v: number | null) => Promise<unknown> }) {
+  const [text, setText] = useState(value != null ? (value / 100).toFixed(2) : "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { setText(value != null ? (value / 100).toFixed(2) : ""); }, [value]);
+  const commit = async () => {
+    const v = parseCents(text);
+    if (v === undefined) { setErr("enter an amount like 26.00"); return; }
+    if (v === (value ?? null)) { setErr(null); return; }
+    setBusy(true); setErr(null);
+    try { await onSave(v); } catch (e) { setErr(String(e)); } finally { setBusy(false); }
+  };
+  return (
+    <span className="inline-flex flex-col items-end">
+      <input value={text} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+        disabled={busy} inputMode="decimal" placeholder="$" title={err ?? title}
+        className={`w-20 rounded border bg-gray-950 px-1.5 py-0.5 text-right tabular-nums text-gray-200 disabled:opacity-50 ${err ? "border-red-700" : marked ? "border-indigo-700" : "border-gray-700"}`} />
+      {err && <span className="text-[10px] text-red-300">{err}</span>}
+    </span>
+  );
+}
+
+// GradableCell: unset, gradable or not gradable. A copy with a grade is gradable.
+function GradableCell({ c, onSave }: { c: BoughtCopy; onSave: (v: boolean | null) => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (c.outcome) return <span className="text-gray-400">gradable (graded)</span>;
+  const value = c.gradable == null ? "" : c.gradable ? "yes" : "no";
+  return (
+    <span className="inline-flex flex-col">
+      <select value={value} disabled={busy} title={err ?? "Not gradable counts as a reject in the reject rate"}
+        onChange={async (e) => {
+          const v = e.target.value === "" ? null : e.target.value === "yes";
+          setBusy(true); setErr(null);
+          try { await onSave(v); } catch (x) { setErr(String(x)); } finally { setBusy(false); }
+        }}
+        className={`rounded border bg-gray-950 px-1.5 py-0.5 text-gray-200 disabled:opacity-50 ${err ? "border-red-700" : "border-gray-700"}`}>
+        <option value="">unset</option>
+        <option value="yes">gradable</option>
+        <option value="no">not gradable</option>
+      </select>
+      {err && <span className="text-[10px] text-red-300">{err}</span>}
+    </span>
+  );
+}
+
+function RejectTile({ r }: { r: RejectRates }) {
+  return (
+    <div className="rounded-lg border border-gray-800 bg-gray-900 p-3 text-xs">
+      <div className="text-gray-500">Reject rate</div>
+      <div className="text-lg text-white tabular-nums">{pct(r.overall_rate)} <span className="text-sm text-gray-500">{r.rejects}/{r.resolved} resolved</span></div>
+      <div className="text-gray-500">
+        {r.active ? "real rates in use for profit and tiers" : `starting ${pct(r.start)} until 30 resolved (needs ${r.needed} more)`}
+      </div>
+    </div>
+  );
+}
+
+function SellerTable({ r }: { r: RejectRates }) {
+  return (
+    <details className="rounded-lg border border-gray-800 bg-gray-900 text-xs">
+      <summary className="cursor-pointer px-3 py-2 text-gray-300">Reject rate by seller ({r.sellers.length})</summary>
+      <div className="overflow-x-auto">
+        <table className="w-full">
+          <thead className="text-gray-500 text-left">
+            <tr>
+              <th className="py-1.5 px-3 font-medium">Seller</th>
+              <th className="py-1.5 px-2 font-medium text-right">Resolved</th>
+              <th className="py-1.5 px-2 font-medium text-right">Rejects</th>
+              <th className="py-1.5 px-2 font-medium text-right">Own rate</th>
+              <th className="py-1.5 px-2 font-medium text-right">Rate in use</th>
+              <th className="py-1.5 px-3 font-medium">From</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.sellers.map((s) => (
+              <tr key={s.seller} className="border-t border-gray-800">
+                <td className="py-1 px-3 text-gray-200">{s.seller}</td>
+                <td className="py-1 px-2 text-right tabular-nums">{s.resolved}</td>
+                <td className="py-1 px-2 text-right tabular-nums">{s.rejects}</td>
+                <td className="py-1 px-2 text-right tabular-nums text-gray-400">{pct(s.own_rate)}</td>
+                <td className="py-1 px-2 text-right tabular-nums text-gray-100">{pct(s.rate)}</td>
+                <td className="py-1 px-3 text-gray-400">{basisLabel(s.basis)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="px-3 py-2 text-gray-500">A seller needs 5 resolved copies for its own rate; others use the overall rate. Copies with no seller count only in the overall rate.</p>
+      </div>
+    </details>
+  );
+}
+
+function AssumptionsTable({ as }: { as: Assumption[] }) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-gray-800 bg-gray-900 text-xs">
+      <div className="px-3 pt-2 text-gray-300">Assumptions vs results</div>
+      <table className="w-full">
+        <thead className="text-gray-500 text-left">
+          <tr>
+            <th className="py-1.5 px-3 font-medium">Assumption</th>
+            <th className="py-1.5 px-2 font-medium text-right">Assumed</th>
+            <th className="py-1.5 px-2 font-medium text-right">Actual</th>
+            <th className="py-1.5 px-2 font-medium text-right">Gap</th>
+            <th className="py-1.5 px-2 font-medium text-right">Results</th>
+            <th className="py-1.5 px-3 font-medium">Suggested</th>
+          </tr>
+        </thead>
+        <tbody>
+          {as.map((a) => {
+            const t = formatAssumption(a);
+            return (
+              <tr key={a.key} className="border-t border-gray-800" title={a.note}>
+                <td className="py-1 px-3 text-gray-200">{a.label}</td>
+                <td className="py-1 px-2 text-right tabular-nums text-gray-400">{t.assumed}</td>
+                <td className="py-1 px-2 text-right tabular-nums text-gray-100">{t.actual}</td>
+                <td className="py-1 px-2 text-right tabular-nums text-gray-400">{t.gap}</td>
+                <td className="py-1 px-2 text-right tabular-nums">{a.n}</td>
+                <td className="py-1 px-3">
+                  {t.suggested
+                    ? <span className="text-indigo-200">{t.suggested}{a.setting && <span className="text-gray-500"> for {a.setting}</span>}</span>
+                    : <span className="text-gray-500">{needsLabel(a) || "–"}</span>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="px-3 py-2 text-gray-500">Suggestions only. Change settings yourself in Settings › Profit per graded copy.</p>
+    </div>
   );
 }

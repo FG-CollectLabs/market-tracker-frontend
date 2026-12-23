@@ -888,6 +888,7 @@ export interface AnalysisSettings {
   auto_prep?: AutoPrepRules;
   snipe?: SnipeRules;
   collector_crypt?: CCRules;
+  grade_profit?: GradeProfitRules; // profit per graded copy and suggested tiers (optional until the backend ships it)
   out_of_print_months: number;
   crack_psa9_to_cgc10_rate: number;
   crack_cgc10_to_psa10_rate: number;
@@ -1750,6 +1751,7 @@ export const RULE_KINDS: { key: RuleKind; label: string; hint: string }[] = [
 export type Channels = "any" | "auction" | "buy_now";
 
 export interface TargetHit {
+  profit?: GraderProfit; // raw to grade with ready pre-grade odds: profit at this copy's price and odds
   source: string; // fanatics, ebay
   listing_id: string;
   grade_key: string;
@@ -3769,7 +3771,7 @@ export const GRADE_ODDS_REFRESHED = "grade-odds-refreshed";
 
 // ---- Bought to grade (raw copies bought, and the grade each came back with) ----
 
-export function markBought(body: { listing_id?: string; odds_id?: number; price_cents?: number; bought?: boolean; shown?: unknown }): Promise<{ odds_id: number; bought: boolean; price_cents?: number; forwarded: boolean }> {
+export function markBought(body: { listing_id?: string; odds_id?: number; price_cents?: number; bought?: boolean; shown?: unknown }): Promise<{ odds_id: number; bought: boolean; price_cents?: number; forwarded: boolean; snapshot?: boolean }> {
   return adminFetch("/v1/admin/grade-odds/bought", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
@@ -3801,6 +3803,69 @@ export interface BoughtCopy {
   shown?: { adj_ev?: AdjEV; psa10_p?: number } & Record<string, unknown>;
   bought_forwarded: boolean;
   outcome?: GradeOutcome;
+  // Learn from bought cards (collectibles-hq#55): absent on an older backend.
+  snapshot?: BoughtSnapshot; // what was shown when bought; none for copies bought before
+  has_snapshot?: boolean;
+  seller?: string;
+  landed_cents?: number; // the override, else bought_cents
+  landed_override?: boolean;
+  gradable?: boolean | null; // null: unset
+  resolution?: "gradable" | "reject" | "unresolved" | string;
+  sale_cents?: number;
+  actual_profit_cents?: number;
+  actual_profit_note?: string;
+  reject_rate?: number; // the rate in use for this copy's seller
+  reject_basis?: RejectBasis;
+}
+
+export type RejectBasis = "seller" | "overall" | "start" | string;
+
+export interface BoughtSnapshot {
+  version: number;
+  taken_at: string;
+  suggested_tier?: string;
+  expected_profit_cents?: number;
+  profit_basis?: "copy" | "card" | "shown" | string;
+  grader?: string;
+  price_cents?: number;
+  odds: Record<string, number>; // psa10_p, psa10_prior, …
+  reject_rate?: number;
+  reject_basis?: RejectBasis;
+}
+
+export interface SellerRate {
+  seller: string;
+  resolved: number;
+  rejects: number;
+  own_rate?: number;
+  rate: number; // in use
+  basis: RejectBasis;
+}
+
+export interface RejectRates {
+  start: number; // the saved setting
+  resolved: number;
+  rejects: number;
+  overall_rate?: number;
+  active: boolean; // 30+ resolved: real rates apply
+  needed: number;
+  sellers: SellerRate[];
+}
+
+// One row of the comparison: display only, never applied.
+export interface Assumption {
+  key: string; // reject_rate | odds_psa10 | expected_profit | tier_S..tier_C
+  label: string;
+  setting?: string;
+  assumed?: number;
+  actual?: number;
+  gap?: number;
+  n: number;
+  needed: number;
+  suggested?: number; // only with 30+ results
+  unit: "share" | "cents" | "multiplier" | string;
+  suggested_unit?: "share" | "cents" | "multiplier" | string; // when the suggestion isn't in unit (odds: screen_lift, profit: actual ÷ expected)
+  note: string;
 }
 
 export interface BoughtReport {
@@ -3808,6 +3873,14 @@ export interface BoughtReport {
   summary: { bought: number; graded: number; psa_graded: number; psa_tens: number; psa_expected_tens?: number; psa_brier?: number };
   grades: Record<string, Record<string, boolean>>;
   note: string;
+  reject_rates?: RejectRates;
+  assumptions?: Assumption[];
+}
+
+// Landed cost, gradable flag and sale price of a bought copy: a field set to
+// null clears it, a field left out is unchanged.
+export function updateBought(oddsId: number, body: { landed_cents?: number | null; gradable?: boolean | null; sale_cents?: number | null }): Promise<BoughtCopy> {
+  return adminFetch(`/v1/admin/grade-odds/${oddsId}/bought`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
 export function fetchBought(): Promise<BoughtReport> {
@@ -5638,4 +5711,136 @@ export function piFileURL(inspectionId: number, name: string): Promise<string> {
     piFileURLs.set(key, p);
   }
   return p;
+}
+
+// ---- Profit per graded copy and suggested S/A/B/C tiers (collectibles-hq#53) ----
+// Suggestions only: Phil's own tier is never changed. Every field is optional
+// until the backend that adds them is deployed.
+
+export interface TierRule {
+  min_profit_cents: number;
+  min_return: number;
+  min_confidence?: "" | "high" | "medium" | "low";
+  min_graded?: number;
+  min_chance: number;
+}
+
+export interface GradeProfitRules {
+  reject_rate: number;
+  screen_lift: number;
+  chance_cap: number;
+  prior_weight: number;
+  ship_default_cents: number;
+  stress_pct: number;
+  pay_up_min_return: number;
+  pay_up_max_pct: number;
+  combined_only_under_cents: number;
+  down_one_over_cents: number;
+  big_ticket_over_cents: number;
+  small_sample_under: number;
+  weekly_sale_weeks: number;
+  tier_s: TierRule;
+  tier_a: TierRule;
+  tier_b: TierRule;
+  tier_c: TierRule;
+  cash_graded_avenue: string;
+  cash_raw_avenue: string;
+  fancash_graded_avenue: string;
+  fancash_raw_avenue: string;
+}
+
+export interface GraderProfit {
+  grader: "psa" | "cgc" | string;
+  service_tier?: string;
+  estimate?: boolean; // priced from an estimated CGC price: never decides a tier
+  dropped?: string;
+  missing?: string;
+  buy_cents?: number;
+  raw_net_cents?: number;
+  reject_cents?: number;
+  reject_rate?: number; // the rate reject_cents is charged at
+  reject_basis?: RejectBasis;
+  grading_cents?: number;
+  capital_cents?: number;
+  total_cost_cents?: number;
+  days?: number;
+  chance?: number;
+  chance_note?: string;
+  ten_at_sale_cents?: number;
+  ten_drift?: number;
+  miss_value_cents?: number;
+  nine_share?: number;
+  sell_fee_pct?: number;
+  revenue_cents?: number;
+  profit_cents?: number;
+  return?: number;
+  stress_profit_cents?: number;
+  miss_result_cents?: number;
+  pay_up_to_cents?: number;
+}
+
+export interface ProfitShip {
+  cents: number;
+  basis: "default" | "single" | "combined" | string;
+  consigner?: string;
+  consigner_label?: string;
+  note: string;
+}
+
+export interface GradeProfit {
+  payout: Payout;
+  ship_mode: ShipMode;
+  ship: ProfitShip;
+  grader?: string;
+  graders: GraderProfit[];
+  best?: GraderProfit;
+  suggested_tier?: "S" | "A" | "B" | "C";
+  reason: string;
+  label?: string;
+  confidence?: string;
+  graded_copies: number;
+  combined_only?: boolean;
+  big_ticket?: { miss_cost_cents?: number; a_cards?: number };
+}
+
+export interface ProfitCard {
+  display_key: string;
+  name: string;
+  number: string;
+  set_code: string;
+  set_name: string;
+  profit: GradeProfit;
+}
+
+export interface CombinedOrder {
+  consigner: string;
+  label: string;
+  ship_rule: string;
+  display_keys: string[];
+  basket?: { items: number; items_cents: number; ship_cents: number; total_cents: number; per_card_cents: number; note: string };
+}
+
+export interface ProfitBoard {
+  payout: Payout;
+  ship_mode: ShipMode;
+  set?: string;
+  cards: ProfitCard[];
+  combined_orders: CombinedOrder[];
+  a_avg_buy_cents?: number;
+  rules: GradeProfitRules;
+  note: string;
+}
+
+export type Payout = "cash" | "fancash";
+export type ShipMode = "single" | "combined";
+
+// The watchlist's URLs match the backend's warm list (payout, then ship).
+export function gradeProfitPath(payout: Payout, ship: ShipMode, set?: string): string {
+  const q = new URLSearchParams({ payout, ship });
+  if (set) q.set("set", set);
+  return `/v1/admin/grade-profit?${q}`;
+}
+
+export function fetchGradeProfit(payout: Payout, ship: ShipMode, set?: string): Promise<ProfitBoard> {
+  return boardFetch(gradeProfitPath(payout, ship, set));
 }
