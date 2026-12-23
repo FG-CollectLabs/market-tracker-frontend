@@ -3771,7 +3771,7 @@ export const GRADE_ODDS_REFRESHED = "grade-odds-refreshed";
 
 // ---- Bought to grade (raw copies bought, and the grade each came back with) ----
 
-export function markBought(body: { listing_id?: string; odds_id?: number; price_cents?: number; bought?: boolean; shown?: unknown }): Promise<{ odds_id: number; bought: boolean; price_cents?: number; forwarded: boolean }> {
+export function markBought(body: { listing_id?: string; odds_id?: number; price_cents?: number; bought?: boolean; shown?: unknown }): Promise<{ odds_id: number; bought: boolean; price_cents?: number; forwarded: boolean; snapshot?: boolean }> {
   return adminFetch("/v1/admin/grade-odds/bought", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
@@ -3803,6 +3803,69 @@ export interface BoughtCopy {
   shown?: { adj_ev?: AdjEV; psa10_p?: number } & Record<string, unknown>;
   bought_forwarded: boolean;
   outcome?: GradeOutcome;
+  // Learn from bought cards (collectibles-hq#55): absent on an older backend.
+  snapshot?: BoughtSnapshot; // what was shown when bought; none for copies bought before
+  has_snapshot?: boolean;
+  seller?: string;
+  landed_cents?: number; // the override, else bought_cents
+  landed_override?: boolean;
+  gradable?: boolean | null; // null: unset
+  resolution?: "gradable" | "reject" | "unresolved" | string;
+  sale_cents?: number;
+  actual_profit_cents?: number;
+  actual_profit_note?: string;
+  reject_rate?: number; // the rate in use for this copy's seller
+  reject_basis?: RejectBasis;
+}
+
+export type RejectBasis = "seller" | "overall" | "start" | string;
+
+export interface BoughtSnapshot {
+  version: number;
+  taken_at: string;
+  suggested_tier?: string;
+  expected_profit_cents?: number;
+  profit_basis?: "copy" | "card" | "shown" | string;
+  grader?: string;
+  price_cents?: number;
+  odds: Record<string, number>; // psa10_p, psa10_prior, …
+  reject_rate?: number;
+  reject_basis?: RejectBasis;
+}
+
+export interface SellerRate {
+  seller: string;
+  resolved: number;
+  rejects: number;
+  own_rate?: number;
+  rate: number; // in use
+  basis: RejectBasis;
+}
+
+export interface RejectRates {
+  start: number; // the saved setting
+  resolved: number;
+  rejects: number;
+  overall_rate?: number;
+  active: boolean; // 30+ resolved: real rates apply
+  needed: number;
+  sellers: SellerRate[];
+}
+
+// One row of the comparison: display only, never applied.
+export interface Assumption {
+  key: string; // reject_rate | odds_psa10 | expected_profit | tier_S..tier_C
+  label: string;
+  setting?: string;
+  assumed?: number;
+  actual?: number;
+  gap?: number;
+  n: number;
+  needed: number;
+  suggested?: number; // only with 30+ results
+  unit: "share" | "cents" | "multiplier" | string;
+  suggested_unit?: "share" | "cents" | "multiplier" | string; // when the suggestion isn't in unit (odds: screen_lift, profit: actual ÷ expected)
+  note: string;
 }
 
 export interface BoughtReport {
@@ -3810,6 +3873,14 @@ export interface BoughtReport {
   summary: { bought: number; graded: number; psa_graded: number; psa_tens: number; psa_expected_tens?: number; psa_brier?: number };
   grades: Record<string, Record<string, boolean>>;
   note: string;
+  reject_rates?: RejectRates;
+  assumptions?: Assumption[];
+}
+
+// Landed cost, gradable flag and sale price of a bought copy: a field set to
+// null clears it, a field left out is unchanged.
+export function updateBought(oddsId: number, body: { landed_cents?: number | null; gradable?: boolean | null; sale_cents?: number | null }): Promise<BoughtCopy> {
+  return adminFetch(`/v1/admin/grade-odds/${oddsId}/bought`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
 export function fetchBought(): Promise<BoughtReport> {
@@ -5687,6 +5758,8 @@ export interface GraderProfit {
   buy_cents?: number;
   raw_net_cents?: number;
   reject_cents?: number;
+  reject_rate?: number; // the rate reject_cents is charged at
+  reject_basis?: RejectBasis;
   grading_cents?: number;
   capital_cents?: number;
   total_cost_cents?: number;
