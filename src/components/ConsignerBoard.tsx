@@ -9,6 +9,8 @@ import type { HitReview } from "../lib/api";
 import { useColumns } from "../lib/useColumns";
 import ColumnPicker, { FROZEN_BOX, FROZEN_HEAD } from "./ColumnPicker";
 import { LISTING_COLS, ListingHead, ListingRow, reviewFlags } from "./ListingColumns";
+import { InspectPhotosButton, usePIStatus } from "./PhotoInspection";
+import { keyOf, matchesVerdict, sortByVerdict, VERDICT_FILTERS, type VerdictFilter } from "../lib/photoInspection";
 
 // Consigner board: every raw copy the tracked consigners have listed of a
 // tracked card, hunt list or not. For gradable gems of cards you aren't
@@ -17,13 +19,13 @@ import { LISTING_COLS, ListingHead, ListingRow, reviewFlags } from "./ListingCol
 // Auctions soonest first, grouped by the day they end, for a daily review.
 
 const PAGE = 150;
-const BOARD_COLS = ["card", "action", "seller", "ends", "now", "cost", "max_bid", "raw", "exp_low", "timing", "p10_odds", "pregrade", "review", "centering", "psa_ev", "cgc", "pcg", "at_sale", "grade_later", "raw_links", "graded_links"];
+const BOARD_COLS = ["card", "action", "seller", "ends", "now", "cost", "max_bid", "raw", "exp_low", "timing", "p10_odds", "pregrade", "review", "photo_check", "centering", "psa_ev", "cgc", "pcg", "at_sale", "grade_later", "raw_links", "graded_links"];
 
 type Ending = "" | "today" | "tomorrow" | "48h" | "week";
 type Watch = "" | "not_watched" | "watched";
 type Win = "" | "near_low" | "before" | "in" | "past" | "well_past" | "past_any";
 type Gradable = "" | "measured" | "above_gem" | "ev_pos" | "review";
-type Sort = "ending" | "best_ev" | "adj_p10" | "vs_low" | "score";
+type Sort = "ending" | "best_ev" | "adj_p10" | "vs_low" | "score" | "photo_check";
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const DAY = 864e5;
@@ -63,6 +65,7 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
   const [gradable, setGradable] = useState<Gradable>("");
   const [sort, setSort] = useState<Sort>("ending");
   const [outlineF, setOutlineF] = useState<OutlineFilterValue>("");
+  const [verdictF, setVerdictF] = useState<VerdictFilter>("");
   const [shown, setShown] = useState(PAGE);
   const [show, setShow] = useState<Show>("open");
   const [rv, setRv] = useState<Record<string, HitReview | undefined>>({});
@@ -110,13 +113,19 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
     });
   }, [rep, seller, kind, ending, watch, win, nearLow, gradable]);
   const counts = useMemo(() => countShows(base, reviewOf), [base, rv]); // eslint-disable-line react-hooks/exhaustive-deps
+  // photo inspection: each pre-graded copy's latest result (the Photo check column; never part of the odds)
+  const piKeys = useMemo(() => base.filter((l) => l.grade_odds?.copy_id).map((l) => ({ source: "ebay", listing_id: l.listing_id })), [base]);
+  const pi = usePIStatus(piKeys);
+  const piOf = (l: HuntListing) => pi.status[keyOf({ listing_id: l.listing_id })];
   const rows = useMemo(() => {
-    const out = base.filter((l) => (show === "all" || showOf(reviewOf(l)) === show) && outlineMatches(l.grade_odds, outlineF));
+    const out = base.filter((l) => (show === "all" || showOf(reviewOf(l)) === show) && outlineMatches(l.grade_odds, outlineF)
+      && matchesVerdict(piOf(l), verdictF));
+    if (sort === "photo_check") return sortByVerdict(out, piOf);
     const val = (l: HuntListing) => sort === "best_ev" ? best(l) : sort === "adj_p10" ? (l.adj_ev?.needs_manual_centering ? undefined : l.adj_ev?.p10)
       : sort === "vs_low" ? (l.timing?.copy_vs_low == null ? undefined : -l.timing.copy_vs_low) : l.score;
     return sort === "ending" ? out : [...out].sort((a, b) => (val(b) ?? -Infinity) - (val(a) ?? -Infinity));
-  }, [base, show, rv, sort, outlineF]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => setShown(PAGE), [seller, kind, ending, watch, win, nearLow, gradable, sort, show, outlineF]);
+  }, [base, show, rv, sort, outlineF, verdictF, pi.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setShown(PAGE), [seller, kind, ending, watch, win, nearLow, gradable, sort, show, outlineF, verdictF]);
 
   const sel = "rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-gray-200";
   const cur = rep?.sellers.find((s) => s.username === seller);
@@ -219,11 +228,17 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
               <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className={sel}>
                 <option value="ending">Ending soonest</option><option value="best_ev">Best EV (PSA or CGC)</option><option value="adj_p10">PSA 10 odds (adjusted)</option>
                 <option value="vs_low">Cheapest vs expected low</option><option value="score">Hunt score</option>
+                <option value="photo_check">Photo check (Skip first)</option>
               </select>
             </label>
             <label className="flex items-center gap-1.5">Prices
               <select value={source} onChange={(e) => setSource(e.target.value as ValueSource | "")} className={sel}>
                 <option value="ebay">eBay sold</option><option value="comps">Sold comps</option><option value="pricecharting">PriceCharting</option><option value="">Settings default</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5" title="Photo inspection verdict">Photo check
+              <select value={verdictF} onChange={(e) => setVerdictF(e.target.value as VerdictFilter)} className={sel}>
+                {VERDICT_FILTERS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
               </select>
             </label>
             <ShowFilter show={show} setShow={setShow} counts={counts} />
@@ -235,6 +250,11 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
             <AIReady listingIds={rows.filter((l) => l.grade_odds?.ai?.state === "ready").map((l) => l.listing_id)} />
             <OutlineFilter value={outlineF} onChange={setOutlineF} />
             <OutlineScope ai label="Consigner board" listings={rows.filter((l) => l.grade_odds).map((l) => ({ source: "ebay", listing_id: l.listing_id }))} />
+            {(show === "interested" || show === "bidding") && !pi.absent && (
+              <InspectPhotosButton label={`Consigner board · ${show === "interested" ? "Interested" : "Bidding"}`} status={pi.status} onDone={pi.reload}
+                rows={rows.map((l) => ({ source: "ebay", listing_id: l.listing_id, hasCopy: !!l.grade_odds?.copy_id,
+                  manual: !!(l.adj_ev?.needs_manual_centering || l.grade_odds?.status === "needs_manual_centering") }))} />
+            )}
           </div>
 
           {expedite.length > 0 && (
@@ -272,7 +292,8 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
                     return (
                       <Fragment key={l.listing_id}>
                         {head && <tr className="border-t border-gray-800 bg-gray-950/60"><td colSpan={cols.visible.length} className="py-1.5 px-3 text-[11px] font-semibold text-gray-300 uppercase tracking-wide">{day}</td></tr>}
-                        <ListingRow l={l} ids={cols.visible} ctx={{ bench: rep.params.benchmark, updating: refreshing.isPending(l.listing_id), review: reviewOf(l), onReview: (r) => setRv((m) => ({ ...m, [l.listing_id]: r })) }} />
+                        <ListingRow l={l} ids={cols.visible} ctx={{ bench: rep.params.benchmark, updating: refreshing.isPending(l.listing_id), review: reviewOf(l), onReview: (r) => setRv((m) => ({ ...m, [l.listing_id]: r })),
+                          pi: { status: piOf(l), onChanged: pi.reload } }} />
                       </Fragment>
                     );
                   })}

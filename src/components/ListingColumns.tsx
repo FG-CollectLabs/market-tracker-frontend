@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import type { BandAxis, CardBands, CenteringBand, CopyTiming, GradeOdds, HitReview, HuntListing } from "../lib/api";
+import type { BandAxis, CardBands, CenteringBand, CopyTiming, GradeOdds, HitReview, HuntListing, PIListingStatus } from "../lib/api";
 import { useCenteringBands } from "../lib/centeringBands";
 import { aiUnreviewed, canRejectFor10 } from "../lib/aiCentering";
 import { GradedLinks, RawLinks } from "./PriceLinks";
@@ -14,6 +14,7 @@ import { BoughtButton } from "./BoughtToGrade";
 import { CheckCentering } from "./CheckCentering";
 import { ItemNumber, SuggestedBid } from "./BidCells";
 import ActionCell, { ExplainChip } from "./ActionCell";
+import { PhotoCheckCell } from "./PhotoInspection";
 
 // The columns a raw-listing board can show (Consigner board, Hunt list),
 // each table picking its default set and order; the Columns menu changes them.
@@ -25,7 +26,11 @@ const NUM = "py-1.5 px-2 text-right tabular-nums whitespace-nowrap";
 // updating: the copy's odds were just refreshed and the board is reloading
 // (centering, odds and EV are recomputed server-side): those cells fade with
 // a spinner until the new numbers land.
-export interface RowCtx { bench: number; review?: HitReview; onReview: (r: HitReview | undefined) => void; updating?: boolean }
+// pi: the copy's photo inspection, on boards that show the Photo check column (shown beside the odds only)
+export interface RowCtx {
+  bench: number; review?: HitReview; onReview: (r: HitReview | undefined) => void; updating?: boolean;
+  pi?: { status?: PIListingStatus; onChanged: () => void };
+}
 
 // The cells a refresh changes (the Pre-grade badge updates itself at once).
 const RECOMPUTED = new Set(["p10_odds", "centering", "review", "psa_ev", "cgc", "pcg", "at_sale", "grade_later", "flip_now", "if_ten", "score", "max_bid"]);
@@ -305,6 +310,15 @@ export const LISTING_COLS: ListingCol[] = [
     id: "review", label: "Needs review",
     title: "What's waiting on a person: centering held for a manual check, an outline the AI couldn't fix, unmeasurable photos, a failed pre-grade, AI-found issues, or odds you flagged",
     td: (l) => <NeedsReview l={l} />,
+  },
+  {
+    id: "photo_check", label: "Photo check",
+    title: "Photo inspection: a verdict and the strongest finding from the listing photos (Skip, Look closer, Can't judge, No red flags visible). Click for the report. Never a grade, never part of the odds.",
+    td: (l, x) => x.pi
+      ? <PhotoCheckCell l={{ source: "ebay", listing_id: l.listing_id, display_key: l.display_key, price_cents: l.price_cents, url: l.url, title: l.title,
+          copy_id: l.grade_odds?.copy_id, manual: !!(l.adj_ev?.needs_manual_centering || l.grade_odds?.status === "needs_manual_centering") }}
+          status={x.pi.status} review={x.review} onReview={x.onReview} onChanged={x.pi.onChanged} />
+      : null,
   },
   { id: "centering", label: "Centering", title: "Measured centering, front (F) and back (B): left/right · top/bottom, worse side first: green not deducted, amber noticed, red reject for a 10", td: (l) => <CenteringCell o={l.grade_odds} dk={l.display_key} /> },
   {
