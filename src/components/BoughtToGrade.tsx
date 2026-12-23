@@ -2,7 +2,8 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { fetchBought, markBought, recordOutcome, updateBought, type AdjEV, type Assumption, type BoughtCopy, type BoughtReport, type GradeOdds, type GraderProfit, type RejectRates } from "../lib/api";
 import { basisLabel, formatAssumption, needsLabel, parseCents, pct, snapshotOdds } from "../lib/boughtLearn";
-import { Spinner, ErrorMsg } from "./Spinner";
+import { Spinner, ErrorMsg, MiniSpinner } from "./Spinner";
+import { initialLoad, runLoad, view, type LoadState } from "../lib/loadState";
 import GradeOddsBadge from "./GradeOddsBadge";
 
 // Bought to grade: raw copies you bought from a listing, the pre-grade odds
@@ -75,19 +76,39 @@ export function BoughtButton({ listingId, oddsId, priceCents, shown, initial, pr
   );
 }
 
+// A failed load: the message and its detail with a Retry (the sign-in prompt
+// shows as ErrorMsg does everywhere, without Retry).
+function LoadFailed({ msg, what, busy, onRetry }: { msg: string; what: string; busy: boolean; onRetry: () => void }) {
+  if (/Sign in with Google/.test(msg)) return <ErrorMsg msg={msg} />;
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-red-900 bg-red-950/40 px-3 py-2 text-sm">
+      <div>
+        <div className="text-red-300">{what}</div>
+        <div className="text-xs text-red-400/80">{msg}</div>
+      </div>
+      <button onClick={onRetry} disabled={busy}
+        className="inline-flex items-center gap-1.5 rounded border border-gray-700 bg-gray-900 px-2.5 py-1 text-xs text-gray-200 hover:border-gray-500 disabled:opacity-50">
+        {busy && <MiniSpinner />}Retry
+      </button>
+    </div>
+  );
+}
+
 export default function BoughtToGrade() {
-  const [rep, setRep] = useState<BoughtReport | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [st, setSt] = useState<LoadState<BoughtReport>>(initialLoad);
   const [show, setShow] = useState<"awaiting" | "graded" | "all">("awaiting");
-  const load = () => fetchBought().then(setRep).catch((e) => setErr(String(e)));
+  const load = () => runLoad(fetchBought, setSt);
   useEffect(() => { load(); }, []);
-  if (err) return <ErrorMsg msg={err} />;
-  if (!rep) return <Spinner />;
+  const shown = view(st);
+  if (shown === "spinner") return <Spinner />;
+  if (shown === "error") return <LoadFailed msg={st.error ?? ""} busy={st.loading} onRetry={load} what="Couldn't load the Bought list." />;
+  const rep = st.data!;
   const s = rep.summary;
   const rows = rep.copies.filter((c) => show === "all" || (show === "graded" ? !!c.outcome : !c.outcome));
   const tile = "rounded-lg border border-gray-800 bg-gray-900 p-3 text-xs";
   return (
     <div className="space-y-4">
+      {st.error && <LoadFailed msg={st.error} busy={st.loading} onRetry={load} what="Couldn't refresh the Bought list." />}
       <p className="text-sm text-gray-400 max-w-4xl">
         Raw copies you bought to grade, the pre-grade odds they had when you bought them, and the grade each came back with. Mark a copy
         bought from the Hunt list, a watch hit or a card page; enter the grade here when it's back. Both go to the pre-grader: raw copies
