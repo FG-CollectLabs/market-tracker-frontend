@@ -242,6 +242,7 @@ export const PUBLISHED: PublishedApi[] = [
           g("GET", "/v1/admin/watch-presets"),
           g("GET", "/v1/admin/watch-suggestions"),
           g("POST", "/v1/admin/watch-suggestions/run"),
+          g("POST", "/v1/admin/watch-suggestions/approve"),
           g("POST", "/v1/admin/watch-suggestions/{id}/{action}"),
           g("GET", "/v1/admin/watch-hits/reviews"),
           g("PUT", "/v1/admin/watch-hits/review"),
