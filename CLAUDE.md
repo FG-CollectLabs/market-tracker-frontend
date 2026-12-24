@@ -15,7 +15,9 @@ has no server rewrites). No state library: pages fetch with the helpers in
 
 ## Layout
 
-- `src/App.tsx`: routes and the top nav (sections and dropdowns).
+- `src/App.tsx`: routes and the top nav. The nav renders from `src/lib/nav.ts`
+  (menu data, highlighting, game switch, Jump to… search): add a new page
+  there and it shows in both the menu and Jump to….
 - `src/pages/`: one file per route (`*Page.tsx`).
 - `src/components/`: shared widgets and the larger boards (e.g. `ConsignerBoard.tsx`).
 - `src/lib/api.ts`: **all** API types and fetch helpers. New endpoints get a
