@@ -170,6 +170,8 @@ export const PUBLISHED: PublishedApi[] = [
           g("GET", "/v1/analysis/model"),
           g("GET", "/v1/analysis/release-curves"),
           g("GET", "/v1/analysis/set-windows"),
+          g("GET", "/v1/analysis/check-prices"),
+          g("GET", "/v1/analysis/sales-collection"),
           g("GET", "/v1/analysis/set-tiers"),
           g("GET", "/v1/analysis/scores"),
           g("GET", "/v1/analysis/make-vs-market"),

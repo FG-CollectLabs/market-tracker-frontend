@@ -558,6 +558,8 @@ export interface BrowseSet {
   fanatics_at: string | null;
   psa_pop_at: string | null;
   cgc_pop_at?: string | null;
+  psa_gem_rate_week?: string | null; // week of the newest gem-rate row (YYYY-MM-DD)
+  cgc_gem_rate_week?: string | null;
 }
 
 // Each set's latest recheck per freshness source (last 3 days).
@@ -794,6 +796,119 @@ export interface MarketValue {
     overrode_pricecharting: boolean;
     note: string;
   };
+  check?: PriceCheck; // English cards from Surging Sparks on: suspect / estimate (kept out of EV)
+}
+
+// ---- data checks (suspect / estimated prices, confidence, sales collection) ----
+
+export interface PriceCheck {
+  suspect: boolean;
+  rules?: string[]; // over_raw, nine_over_raw, above_next_grade
+  reason?: string;
+  against_grade?: string;
+  against_cents?: number;
+  ratio?: number;
+  limit?: number;
+  severity?: number;
+  estimate: boolean;
+  estimate_method?: string;
+  estimate_reason?: string;
+  sales_90d?: number;
+  median_90d_cents?: number;
+  sales_180d?: number;
+}
+
+export type ConfidenceLevel = "High" | "Medium" | "Low";
+export interface Confidence {
+  level: ConfidenceLevel;
+  reasons: string[];
+}
+
+export interface GemRateInfo {
+  graded?: number;
+  small_sample?: boolean;
+  used?: "card" | "set" | "era" | "none" | string;
+  scope?: string;
+  p10?: number;
+  p9?: number;
+  week?: string;
+  age_days?: number;
+}
+
+export interface NetFigures {
+  sell_fee_pct?: number;
+  ev_cents?: number;
+  roi?: number;
+  break_even_cents?: number;
+}
+export interface FeeNets {
+  cash: NetFigures;
+  fancash: NetFigures;
+}
+
+export interface CheckPriceRow {
+  display_key: string;
+  name: string;
+  number: string;
+  set_code: string;
+  set_name: string;
+  grade: string;
+  price_cents: number;
+  source?: string;
+  rules: string[];
+  reason: string;
+  against_grade: string;
+  against_cents: number;
+  ratio: number;
+  limit: number;
+  severity: number;
+  sales_90d: number;
+  median_90d_cents: number | null;
+}
+
+export interface CheckPriceReport {
+  built_at: string;
+  scope_from: string;
+  limits: Record<string, number>;
+  counts: Record<string, number>;
+  sets: { code: string; name: string }[];
+  rows: CheckPriceRow[];
+}
+
+export function fetchCheckPrices(set?: string): Promise<CheckPriceReport> {
+  return get(`/v1/analysis/check-prices${set ? `?set=${encodeURIComponent(set)}` : ""}`);
+}
+
+export interface SalesSourceRow {
+  source: string;
+  last_sale_at?: string;
+  last_recorded_at?: string;
+  days_since_last_sale?: number;
+  sales_30d: number;
+  sales_90d: number;
+  cards_with_sale_90d: number;
+  status: "collecting" | "not_collecting" | "never" | string;
+}
+
+export interface SalesCollectionSet {
+  code: string;
+  name: string;
+  release_date?: string;
+  cards: number;
+  psa100_no_psa10_90d: number;
+  sources: SalesSourceRow[];
+}
+
+export interface SalesCollectionReport {
+  built_at: string;
+  scope_from: string;
+  collecting_within_days: number;
+  psa_copies_min: number;
+  sets: SalesCollectionSet[];
+}
+
+export function fetchSalesCollection(set?: string): Promise<SalesCollectionReport> {
+  return get(`/v1/analysis/sales-collection${set ? `?set=${encodeURIComponent(set)}` : ""}`);
 }
 
 export interface GradeAnalysis {
@@ -949,6 +1064,12 @@ export interface GradingEV {
   nine_source?: string;
   working?: EVWorking;
   break_even_working?: BreakEvenWorking;
+  fancash_fee_pct?: number;
+  tier_note?: string; // over every tier's value cap: the highest tier was used
+  nets?: FeeNets; // cash (headline, sorts) and FanCash
+  gem_source?: string; // card, set, era
+  gem_scope?: string;
+  excluded?: string[]; // prices left out (suspect, estimate)
 }
 
 // The cost to make a 10, figure by figure (GradingEV.break_even_working).
@@ -1190,6 +1311,10 @@ export interface CardAnalysis {
   actions: BuyAction[];
   flags: string[];
   settings: AnalysisSettings;
+  in_check_scope?: boolean;
+  gem_rate_info?: Record<string, GemRateInfo>; // psa, cgc
+  grading_reason_by?: Record<string, string>;
+  confidence?: Confidence;
 }
 
 export interface Deal {
@@ -1208,6 +1333,7 @@ export interface Deal {
   ask_cents?: number; // Buy Now deals: the listed price
   cost_to_make_cents?: number; // Buy Now deals on a 10: what grading for one costs
   sell_speed?: SellSpeed; // graded deals: how fast a Fanatics Buy Now sells
+  confidence?: Confidence;
 }
 
 function analysisQS(o?: { targetMargin?: number; exitFeePct?: number }): URLSearchParams {
@@ -3443,6 +3569,7 @@ export interface HuntPlay {
   yearly?: number;
   years: number;
   note?: string;
+  profit_fancash_cents?: number; // the slab paid out in FanCash (profit_cents is cash)
 }
 
 export interface HuntRow {
@@ -3473,11 +3600,14 @@ export interface HuntRow {
   fee_timing_gain?: number;
   score?: number;
   notes?: string[];
+  if_ten_profit_fancash_cents?: number;
+  confidence?: Confidence;
 }
 
 export interface HuntReport {
   set: string;
-  params: { years: number; grade_at_years: number; fee_growth: number; value_source: ValueSource; sell_fee_pct: number; exit_fee_pct: number; sourcing_pct: number; benchmark: number };
+  params: { years: number; grade_at_years: number; fee_growth: number; value_source: ValueSource; sell_fee_pct: number; exit_fee_pct: number; sourcing_pct: number; benchmark: number;
+    fancash_fee_pct?: number; cash_out_fee_pct?: number };
   rows: HuntRow[];
   skipped: number;
   method: string;

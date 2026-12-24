@@ -50,6 +50,7 @@ import AuctionTimingPage from "./pages/AuctionTimingPage";
 import SealedWatchlistPage from "./pages/SealedWatchlistPage";
 import SealedPlanPage from "./pages/SealedPlanPage";
 import ShopsPage from "./pages/ShopsPage";
+import DataChecksPage from "./pages/DataChecksPage";
 import { SignIn } from "./components/SignIn";
 import { Mark } from "./brand/Mark";
 import { COMPANY_NAME, PRODUCT_NAME } from "./brand/brand";
@@ -178,6 +179,7 @@ const NAV: NavEntry[] = [
       { section: SINGLES, to: "/channels", label: "Sell channels", hint: "What cards sell for by platform and consigner" },
       { section: SINGLES, to: "/channels/comc", label: "COMC payouts", hint: "COMC auction results vs market by price band, and what you keep as store credit, cash or Blowout credit" },
       { section: SINGLES, to: "/auction-timing", label: "Auction timing", hint: "When to put graded copies into the Fanatics weekly auction: crowding, surges, our copies scored" },
+      { section: SINGLES, to: "/data-checks", label: "Data checks", hint: "English cards from Surging Sparks on: graded prices that look wrong, and whether each set's sales are being collected" },
       { section: PERFORMANCE, to: "/performance/bidding", label: "Bidding", hint: "What wins cost vs raw market, by whether grading was worth it and price band; win rate, your max bids" },
       { section: PERFORMANCE, to: "/performance/outcomes", label: "Gradability & grades", hint: "Won copies on arrival (truly gradable?), what they graded vs the odds and gem rate when you bought" },
       { section: SEALED, to: "/sealed/timing", label: "Sealed timing", hint: "Priority buys, best plays after release and after a reprint, set-by-set data" },
@@ -308,6 +310,7 @@ export default function App() {
             <Route path="/deals" element={<DealsPage />} />
             <Route path="/deals/seller/:username" element={<SellerPage />} />
             <Route path="/windows" element={<BuyWindowsPage />} />
+            <Route path="/data-checks" element={<DataChecksPage />} />
             <Route path="/timing" element={<TimingPage />} />
             <Route path="/timing/group/:category" element={<GroupPage />} />
             <Route path="/timing/forecast-skill" element={<ForecastSkillPage />} />

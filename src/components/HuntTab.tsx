@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { fetchHunt, type HuntPlay, type HuntReport, type HuntRow, type ValueSource } from "../lib/api";
 import { Spinner, ErrorMsg } from "./Spinner";
+import ConfidenceBadge from "./ConfidenceBadge";
 
 // Hunt list: which cards of the set to hunt raw copies of, and so pre-grade
 // the most. Each card is priced four ways to the horizon; the score is the
@@ -129,7 +130,7 @@ export default function HuntTab({ game, code }: { game: string; code: string }) 
           {rep.skipped > 0 && <p className="text-[11px] text-gray-500 px-3 py-2">{rep.skipped} tracked cards left out: no raw or PSA 10 price yet.</p>}
         </div>
       )}
-      {rep && <p className="text-[11px] text-gray-500 max-w-4xl">{rep.method} Selling fee on slabs {pct(rep.params.sell_fee_pct)}, on raw {pct(rep.params.exit_fee_pct, 2)}; sourcing {pct(rep.params.sourcing_pct)} over raw market (Settings).</p>}
+      {rep && <p className="text-[11px] text-gray-500 max-w-4xl">{rep.method} Selling fee on slabs {rep.params.fancash_fee_pct != null ? <>cash {(rep.params.sell_fee_pct * 100).toFixed(1)}% (FanCash fee then cash-out), FanCash {(rep.params.fancash_fee_pct * 100).toFixed(1)}%</> : pct(rep.params.sell_fee_pct)}, on raw {pct(rep.params.exit_fee_pct, 2)}; sourcing {pct(rep.params.sourcing_pct)} over raw market (Settings).</p>}
     </div>
   );
 }
@@ -194,6 +195,7 @@ function Row({ r, rep, open, onToggle }: { r: HuntRow; rep: HuntReport; open: bo
             <div className="min-w-0">
               <Link to={`/cards/${r.display_key}`} onClick={(e) => e.stopPropagation()} className="text-gray-100 hover:text-indigo-300">{r.name}</Link>
               <span className="text-gray-500"> #{r.number}</span>
+              {r.confidence && <span className="ml-1.5"><ConfidenceBadge c={r.confidence} /></span>}
               {r.slow && <span className="ml-1.5 px-1 rounded bg-amber-900/50 text-amber-200" title="PSA 10s sell less than once a month">slow</span>}
               {(r.notes?.length ?? 0) > 0 && <span className="ml-1 text-gray-600" title={r.notes!.join("\n")}>ⓘ</span>}
             </div>
@@ -209,7 +211,10 @@ function Row({ r, rep, open, onToggle }: { r: HuntRow; rep: HuntReport; open: bo
         <td className={td}><Yearly p={r.grade_now_hold} bench={b} /></td>
         <td className={td}><Yearly p={r.hold_raw} bench={b} /></td>
         <td className={`${td} ${r.flip_now && r.flip_now.roi > 0 ? "text-gray-200" : "text-red-300"}`}>{r.flip_now ? pct(r.flip_now.roi) : "–"}</td>
-        <td className={`${td} text-gray-300`}>{usd(r.if_ten_profit_cents)}</td>
+        <td className={`${td} text-gray-300`} title={r.if_ten_profit_fancash_cents != null ? `Cash ${usd(r.if_ten_profit_cents)} · FanCash ${usd(r.if_ten_profit_fancash_cents)}` : undefined}>
+          {usd(r.if_ten_profit_cents)}
+          {r.if_ten_profit_fancash_cents != null && <div className="text-[10px] text-gray-500">FC {usd(r.if_ten_profit_fancash_cents)}</div>}
+        </td>
         <td className={`${td} ${r.slow ? "text-amber-300" : "text-gray-300"}`}>{r.psa10_sales_per_week.toFixed(1)}</td>
         <td className={`${td} text-gray-300`}>{r.raw_listed}</td>
         <td className="py-1.5 px-3 text-right tabular-nums text-white">{r.score != null ? pct(r.score, 1) : "–"}</td>
@@ -243,6 +248,7 @@ function Row({ r, rep, open, onToggle }: { r: HuntRow; rep: HuntReport; open: bo
                 {([["Grade later", r.grade_later], ["Grade now + hold", r.grade_now_hold], ["Hold raw", r.hold_raw], ["Flip now", r.flip_now]] as const).map(([l, p]) => p && (
                   <div key={l} className="tabular-nums">
                     <span className="text-gray-300">{l}:</span> {usd(p.cost_cents)} in → {usd(p.proceeds_cents)} out, {usd(p.profit_cents)} profit
+                    {p.profit_fancash_cents != null && <> (FanCash {usd(p.profit_fancash_cents)})</>}
                     {p.yearly != null ? <> · {pct(p.yearly, 1)}/yr</> : <> · {pct(p.roi)} ROI</>}
                     {p.note && <div className="text-gray-500 pl-3">{p.note}</div>}
                   </div>
