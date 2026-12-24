@@ -15,6 +15,8 @@ import { CheckCentering } from "./CheckCentering";
 import { ItemNumber, SuggestedBid } from "./BidCells";
 import ActionCell, { ExplainChip } from "./ActionCell";
 import { PhotoCheckCell } from "./PhotoInspection";
+import { psa10Explain } from "../lib/psa10Explain";
+import { oddsMetaText } from "../lib/oddsMeta";
 
 // The columns a raw-listing board can show (Consigner board, Hunt list),
 // each table picking its default set and order; the Columns menu changes them.
@@ -27,8 +29,10 @@ const NUM = "py-1.5 px-2 text-right tabular-nums whitespace-nowrap";
 // (centering, odds and EV are recomputed server-side): those cells fade with
 // a spinner until the new numbers land.
 // pi: the copy's photo inspection, on boards that show the Photo check column (shown beside the odds only)
+// stale: the copy's last refresh failed (the message): the recomputed cells
+// keep their old values, marked old (collectibles-hq#76).
 export interface RowCtx {
-  bench: number; review?: HitReview; onReview: (r: HitReview | undefined) => void; updating?: boolean;
+  bench: number; review?: HitReview; onReview: (r: HitReview | undefined) => void; updating?: boolean; stale?: string;
   pi?: { status?: PIListingStatus; onChanged: () => void };
 }
 
@@ -291,14 +295,20 @@ export const LISTING_COLS: ListingCol[] = [
     },
   },
   { id: "timing", label: "Timing", title: "Where the card is on its tier's raw release curve", td: (l) => <Timing t={l.timing} /> },
-  { id: "p10_odds", label: "PSA 10 odds", title: "PSA 10 odds: the public gem rate, and adjusted for this copy by the pre-grader", th: "text-right", td: (l) => <PSAOddsCell ev={l.adj_ev} popFallback={l.p10 || undefined} /> },
   {
-    id: "pregrade", label: "Pre-grade", title: "The pre-grader's odds for this copy (or send it to be checked), and Bought",
+    id: "p10_odds", label: "PSA 10 odds", th: "text-right",
+    title: "The tracker's adjusted PSA 10 odds: the pre-grader's change moved onto this card's PSA gem rate (e.g. gem rate 93% → 90%). EV and max bid use this number. Hover a cell for both numbers.",
+    td: (l) => <span title={psa10Explain(l.grade_odds, l.adj_ev)}><PSAOddsCell ev={l.adj_ev} popFallback={l.p10 || undefined} /></span>,
+  },
+  {
+    id: "pregrade", label: "Pre-grade",
+    title: "The pre-grader's own PSA 10 odds for this copy, against its prior for the card (e.g. 83% → 76%), or send it to be checked; and Bought. The tracker's adjusted odds, which EV and max bid use, are in PSA 10 odds.",
     td: (l) => (
       <>
         {l.grade_odds
           ? <><span className="inline-flex flex-wrap items-center gap-1"><GradeOddsBadge o={l.grade_odds} compact /><OddsFlag odds={l.grade_odds} shown={l.adj_ev} /></span>
-              <ExplainChip e={l.grade_odds.explain?.PSA} /></>
+              <ExplainChip e={l.grade_odds.explain?.PSA} />
+              {oddsMetaText(l.grade_odds) && <div className="text-[10px] text-gray-500" title={psa10Explain(l.grade_odds, l.adj_ev)}>{oddsMetaText(l.grade_odds)}</div>}</>
           : <CheckCentering listingId={l.listing_id} photos={l.image_count} />}
         {(l.image_count == null || l.image_count >= 2 || l.grade_odds) && (
           <div className="mt-0.5"><BoughtButton listingId={l.listing_id} priceCents={l.price_cents} shown={{ adj_ev: l.adj_ev, odds: l.grade_odds }} initial={!!l.grade_odds?.bought_at} /></div>
@@ -381,7 +391,12 @@ export function ListingRow({ l, ids, ctx }: { l: HuntListing; ids: string[]; ctx
                   <div className="opacity-30">{cell}</div>
                   <span className="absolute inset-0 flex items-center justify-center"><MiniSpinner className="h-4 w-4" /></span>
                 </div>
-              : cell}
+              : ctx.stale && RECOMPUTED.has(id)
+                ? <div title={`Not refreshed: ${ctx.stale}`}>
+                    <div className="opacity-50">{cell}</div>
+                    <span className="text-[10px] text-amber-400/80">old</span>
+                  </div>
+                : cell}
           </td>
         );
       })}

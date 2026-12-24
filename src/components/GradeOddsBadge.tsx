@@ -1,6 +1,8 @@
 import AICheck from "./AICheck";
 import ManualCenteringBadge from "./ManualCenteringBadge";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { BoardRowsContext } from "./BoardRows";
+import { oddsMetaText } from "../lib/oddsMeta";
 import { announceOddsRefreshed } from "../lib/useOddsReload";
 import { MiniSpinner } from "./Spinner";
 import { refreshGradeOdds, type CopyRank, type GradeOdds } from "../lib/api";
@@ -38,30 +40,59 @@ export function RankChip({ rank, pop }: { rank?: CopyRank[]; pop?: CopyRank }) {
   );
 }
 
-// ↻: re-read this copy's odds from the grading predictor now (after fixing
-// it there), then reload the board so adjusted odds and EV recompute.
+// ↻: re-read this copy's saved pre-grade from the pre-grader now (after
+// fixing it there). On a board that takes refreshed rows (BoardRowsContext)
+// the copy's whole row comes back and replaces the one shown, so odds, EV
+// and max bid change together; meanwhile the row shows as updating. On
+// failure the old values stay, marked old, with the error and Retry. The
+// call gives up after 45 s (the server's own limit is about 30), so the
+// spinner always ends. Other boards reload as before (collectibles-hq#76).
+const REFRESH_LIMIT_MS = 45_000;
+
 function RefreshOdds({ o, onDone }: { o: GradeOdds; onDone: (n: GradeOdds) => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const rows = useContext(BoardRowsContext);
   if (o.copy_id == null) return null;
+  const key = o.listing_id;
+  const run = async () => {
+    setBusy(true); setErr(null);
+    if (rows && key) rows.setState([key], { state: "updating" });
+    const ctl = new AbortController();
+    const t = window.setTimeout(() => ctl.abort(), REFRESH_LIMIT_MS);
+    try {
+      const n = await refreshGradeOdds(o.id, rows?.board, ctl.signal);
+      onDone(n);
+      if (rows && n.row) {
+        rows.merge([n.row]);
+        if (key) rows.setState([key], null);
+      } else {
+        if (rows && key) rows.setState([key], null);
+        announceOddsRefreshed(key ? [key] : undefined); // no row (an older backend): reload the board
+      }
+    } catch (x) {
+      const msg = ctl.signal.aborted ? "No answer in 45 s: the pre-grader or the tracker is slow. Try again." : x instanceof Error ? x.message : String(x);
+      setErr(msg);
+      if (rows && key) rows.setState([key], { state: "error", error: msg });
+    } finally {
+      window.clearTimeout(t);
+      setBusy(false);
+    }
+  };
   return (
-    <button type="button" disabled={busy} title={err ?? "Get this copy's latest measurement from the grading predictor"}
-      onClick={async (e) => {
-        e.stopPropagation();
-        setBusy(true); setErr(null);
-        try {
-          const n = await refreshGradeOdds(o.id);
-          onDone(n);
-          announceOddsRefreshed(o.listing_id ? [o.listing_id] : undefined);
-        } catch (x) {
-          setErr(String(x));
-        } finally {
-          setBusy(false);
-        }
-      }}
-      className={`${err ? "text-red-400" : "text-gray-500 hover:text-indigo-300"} disabled:opacity-40`}>
-      {busy ? <MiniSpinner /> : "↻"}
-    </button>
+    <span className="inline-flex items-center gap-1">
+      <button type="button" disabled={busy} title={err ?? "Get this copy's latest measurement from the grading predictor"}
+        onClick={(e) => { e.stopPropagation(); run(); }}
+        className={`${err ? "text-red-400" : "text-gray-500 hover:text-indigo-300"} disabled:opacity-40`}>
+        {busy ? <MiniSpinner /> : "↻"}
+      </button>
+      {err && !busy && (
+        <span className="text-red-300" title={err}>
+          refresh failed{" "}
+          <button type="button" onClick={(e) => { e.stopPropagation(); run(); }} className="underline hover:text-red-200">Retry</button>
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -105,7 +136,7 @@ export default function GradeOddsBadge({ o: given, compact }: { o: GradeOdds; co
   return (
     <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
       <span className={`px-1.5 py-0.5 rounded border tabular-nums ${tone}`}
-        title="Centering only: assumes clean corners, edges and surface">
+        title={["The pre-grader's own PSA 10 odds for this copy (against its prior for the card). Centering only: assumes clean corners, edges and surface.", oddsMetaText(o)].filter(Boolean).join("\n")}>
         {compact ? `PSA 10 ${(p * 100).toFixed(0)}%` : o.summary ?? `PSA 10 ${(p * 100).toFixed(0)}%`}
       </span>
       {compact && o.psa10_prior != null && <span className="text-gray-500 tabular-nums">prior {(o.psa10_prior * 100).toFixed(0)}%</span>}

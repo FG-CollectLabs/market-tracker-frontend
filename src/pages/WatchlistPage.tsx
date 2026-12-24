@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { OutlineGrid, OutlineLaunch, OutlineRun } from "../components/OutlineCheck";
 import { outlineRunDone, type OutlineOrder } from "../lib/api";
 import { Link, useSearchParams } from "react-router-dom";
-import { BUY_TARGETS, clearHitReview, fetchWatchlist, putTargets, reviewHit, setHunting, setWatchTier, unwatchCard, type BuyTarget, type HitReason, type PlaySummary, type TargetHit, type Tiering, type WatchItem, type WatchIntent, type WatchTarget, type WatchTier } from "../lib/api";
+import { BUY_TARGETS, clearHitReview, fetchWatchlist, watchlistPath, putTargets, reviewHit, setHunting, setWatchTier, unwatchCard, type BuyTarget, type HitReason, type PlaySummary, type TargetHit, type Tiering, type WatchItem, type WatchIntent, type WatchTarget, type WatchTier } from "../lib/api";
 import GradeProfitPanel from "../components/GradeProfitPanel";
 import { TIER_HINT, TIER_KEYS, WATCH_TIERS, sortByTier, sortByValue, tierCounts, tierKeyOf, tierMatches, type TierKey } from "../lib/tiers";
 import { useSession } from "../lib/auth";
@@ -30,6 +30,8 @@ import HuntingBoard from "../components/HuntingBoard";
 import { useColumns } from "../lib/useColumns";
 import ColumnPicker from "../components/ColumnPicker";
 import BoardAge from "../components/BoardAge";
+import { mergeRows } from "../lib/rowRefresh";
+import { useTabReturnRefresh } from "../lib/useTabReturnRefresh";
 
 const usd = (c?: number | null) => (c == null ? "—" : `$${(c / 100).toFixed(2)}`);
 const INTENT_LABEL: Record<WatchIntent, string> = { grade: "Grade", invest: "Invest", flip: "Flip", watch: "Watch" };
@@ -454,6 +456,12 @@ function WatchCards() {
     return [...m.values()];
   }, [hitsByCard]);
 
+  // Refreshed pre-grades come back as whole cards (odds, EV and profit from
+  // one calculation) and replace the ones shown (collectibles-hq#76).
+  const watchBoard = watchlistPath(false, showPassed);
+  const mergeItems = useCallback((rows: unknown[]) => setItems((cur) => (cur ? mergeRows(cur, rows as WatchItem[], (i) => i.display_key) : cur)), []);
+  useTabReturnRefresh(shownHits, watchBoard, mergeItems);
+
   const passedCount = useMemo(() => filtered.reduce((n, it) => n + shownTargets(it).reduce((s, t) => s + (t.passed_hits ?? 0), 0), 0), [filtered, shownTargets]);
 
   // The soonest-ending auction shown, for the clock's pace.
@@ -721,7 +729,7 @@ function WatchCards() {
         </label>
       </div>
 
-      <FilterActions hits={shownHits} onReload={load}
+      <FilterActions hits={shownHits} onReload={load} board={watchBoard} onRows={mergeItems}
         label={target ? `the ${BUY_TARGETS.find((t) => t.key === target)?.label ?? "No targets"} tab` : "this view"} />
 
       <PresetBar keys={[...picked]} onClear={() => setPicked(new Set())} onApplied={load}
