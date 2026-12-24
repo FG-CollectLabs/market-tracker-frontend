@@ -865,8 +865,22 @@ export interface Grader {
   tiers: ServiceTier[];
 }
 
+// The selling-fee keys of sell_venues (Pricing API 1.27). The rest of
+// sell_venues (COMC, TCGplayer, consignment tiers) is kept as saved.
+export interface SellFees {
+  ebay_fee_tax_pct: number; // eBay's final value fee is also charged on this sales tax
+  fanatics_bin_fee_pct: number; // Buy Now cash fee under the threshold
+  fanatics_bin_high_fee_pct: number; // Buy Now cash fee at or over it (FanCash at face is taken instead)
+  fanatics_bin_high_at_pct: number; // the threshold, × the guide
+  fanatics_auction_bonus_pct: number; // seller bonus tier on an auction cash payout (0-0.15)
+  cgc_fanatics_grading_cents: number; // CGC through Fanatics, per card (0 = off)
+  cgc_fanatics_inbound_cents: number;
+  cgc_fanatics_turnaround_days: number; // 0 = CGC's cheapest tier's
+}
+
 export interface AnalysisSettings {
   graders: Record<string, Grader>;
+  sell_venues?: Partial<SellFees> & Record<string, unknown>;
   sourcing_pct: number;
   capital_rate: number;
   use_timing: boolean;
