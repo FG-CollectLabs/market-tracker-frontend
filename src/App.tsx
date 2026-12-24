@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { HashRouter, Navigate, NavLink, Routes, Route, useLocation, useNavigate } from "react-router-dom";
+import { HashRouter, Link, Navigate, NavLink, Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import SetsPage from "./pages/SetsPage";
 import SetDetailPage from "./pages/SetDetailPage";
 import CardDetailPage from "./pages/CardDetailPage";
@@ -52,85 +52,14 @@ import SealedPlanPage from "./pages/SealedPlanPage";
 import ShopsPage from "./pages/ShopsPage";
 import DataChecksPage from "./pages/DataChecksPage";
 import { SignIn } from "./components/SignIn";
+import { JumpTo } from "./components/JumpTo";
+import { MENUS, activeItem, gameOf, switchTo, type Game, type NavEntry } from "./lib/nav";
 import { Mark } from "./brand/Mark";
 import { COMPANY_NAME, PRODUCT_NAME } from "./brand/brand";
 
-// The nav: a game switch (Pokémon / Riftbound), then a few groups, each a
-// dropdown of pages (Sets and Developer stand alone). A group shows as
-// active when one of its pages is open. Each game has its own Sets, Buying
-// and Analytics pages; Settings are shared.
-// section: a heading the dropdown groups items under (Singles & graded / Sealed)
-type NavItem = { to: string; label: string; hint: string; section?: string };
-type NavEntry = { label: string; to?: string; items?: NavItem[] };
-const SINGLES = "Singles & graded";
-const SEALED = "Sealed";
-const PERFORMANCE = "Performance";
-type Game = "pokemon" | "riftbound" | "mtg";
-
-const SHARED: NavEntry[] = [
-  {
-    label: "Settings",
-    items: [
-      { to: "/settings", label: "Settings", hint: "Grading costs, fees, value source" },
-      { to: "/settings/sell-avenues", label: "Sell avenues", hint: "Every place to sell (consigners, marketplaces, Fanatics) and its fees for raw, graded and sealed" },
-      { to: "/automation", label: "Automation", hint: "Scheduled jobs and card priority" },
-      { to: "/shops", label: "Shops", hint: "Online shops the sealed watchlist checks; shipping and tax per shop" },
-      { to: "/developer", label: "Developer", hint: "APIs, architecture, roadmap" },
-    ],
-  },
-  { label: "Developer", to: "/developer" }, // also under Settings: phones hide this one
-];
-
-const NAV_RIFTBOUND: NavEntry[] = [
-  { label: "Sets", to: "/rb" },
-  {
-    label: "Buying",
-    items: [
-      { to: "/rb/watchlist", label: "Watchlist", hint: "Your Riftbound cards and their live copies" },
-      { to: "/rb/deals", label: "Deals", hint: "Raw copies to grade (EV at the listing price), slabs under market" },
-      { to: "/rb/auto-watch", label: "Buy-list rules", hint: "Standing rules for which cards are always on the watchlist" },
-    ],
-  },
-  {
-    label: "Analytics",
-    items: [
-      { to: "/rb/timing", label: "Timing", hint: "Buy windows card by card, and when each card type bottoms after release" },
-      { to: "/rb/sealed", label: "Sealed", hint: "Booster displays, packs, vault bundles, Pre-Rift kits, box sets and decks by set" },
-      { to: "/rb/champions", label: "Champions", hint: "Champion tiers from what their chase cards sell for; editable" },
-      { to: "/rb/analytics", label: "Prices & movers", hint: "Price by card type across sets, biggest moves" },
-      { to: "/rb/pcg", label: "PCG grading", hint: "PCG grade odds and PCG vs PSA prices for Riftbound" },
-    ],
-  },
-  ...SHARED,
-];
-
-const NAV_MTG: NavEntry[] = [
-  { label: "Sealed", to: "/mtg" },
-  ...SHARED,
-];
-
-// Pages that exist in both games, for the switch to land on the same page.
-const TWIN: [string, string][] = [["/watchlist", "/rb/watchlist"], ["/deals", "/rb/deals"], ["/timing", "/rb/timing"], ["/pcg", "/rb/pcg"]];
-const POKEMON_ANALYTICS = ["/rankings", "/channels", "/channels/comc", "/promos", "/windows"];
-const SHARED_PATHS = ["/settings", "/automation", "/developer", "/roadmap", "/cards/"];
-
-function gameOf(path: string, last: Game): Game {
-  if (path === "/rb" || path.startsWith("/rb/")) return "riftbound";
-  if (path === "/mtg" || path.startsWith("/mtg/") || path.startsWith("/cards/mtg-")) return "mtg";
-  if (path.startsWith("/cards/riftbound-")) return "riftbound";
-  if (path.startsWith("/cards/")) return "pokemon";
-  return SHARED_PATHS.some((p) => path.startsWith(p)) ? last : "pokemon";
-}
-
-function switchTo(path: string, to: Game): string | null {
-  if (SHARED_PATHS.some((p) => path.startsWith(p)) && !path.startsWith("/cards/")) return null; // stay; the menus change
-  if (to === "mtg") return "/mtg";
-  if (to === "riftbound") {
-    if (POKEMON_ANALYTICS.some((p) => path.startsWith(p))) return "/rb/analytics";
-    return TWIN.find(([a]) => path.startsWith(a))?.[1] ?? "/rb";
-  }
-  return TWIN.find(([, b]) => path.startsWith(b))?.[0] ?? "/";
-}
+// The nav: a game switch, then the job groups (Find, Buy, Grade, Sell, Look
+// back), the Bought link, Settings and More. The menu data, highlighting and
+// game switch live in lib/nav.ts, which Jump to… reads too.
 
 const LAST_GAME = "nav.game";
 function readLast(): Game {
@@ -153,91 +82,60 @@ function GameSwitch({ game, onPick }: { game: Game; onPick: (g: Game) => void })
   );
 }
 
-const NAV: NavEntry[] = [
-  { label: "Sets", to: "/" },
-  {
-    label: "Buying",
-    items: [
-      { section: SINGLES, to: "/watchlist", label: "Watchlist", hint: "Your cards, their targets and hits; by consigner; hunt list; consigner board" },
-      { section: SINGLES, to: "/deals", label: "Deals", hint: "This week's auctions, ending soon, raw sellers" },
-      { section: SINGLES, to: "/prep", label: "Buying prep", hint: "Bid plans for the weekly auctions" },
-      { section: SEALED, to: "/sealed/watchlist", label: "Sealed watchlist", hint: "What you're watching, the cheapest reliable place to buy each, and deals across every shop" },
-      { section: SEALED, to: "/sealed/plan", label: "Sealed plan", hint: "The buying and selling plan by product and set type, why, and what it buys this month" },
-      { section: SEALED, to: "/sealed", label: "Sealed TODO", hint: "Sealed products to price or buy" },
-    ],
-  },
-  {
-    label: "Analytics",
-    items: [
-      { section: SINGLES, to: "/timing", label: "Timing", hint: "Release curves and buy timing" },
-      { section: SINGLES, to: "/windows", label: "Buy windows", hint: "When each tier usually bottoms" },
-      { section: SINGLES, to: "/timing/forecast-skill", label: "Forecast skill", hint: "How well each price-forecasting method would have done on past cards: the backtest behind the blended model" },
-      { section: SINGLES, to: "/rankings", label: "Rankings", hint: "Cards ranked by play" },
-      { section: SINGLES, to: "/promos", label: "Promos", hint: "Card classes: promos, exotics" },
-      { section: SINGLES, to: "/pcg", label: "PCG grading", hint: "PCG grade odds and PCG vs PSA prices: when PCG pays" },
-      { section: SINGLES, to: "/top-labels", label: "Top-label centering", hint: "What centering earns BGS Black Labels, CGC / PCG Pristine and PSA 10s: the check on the 48/52 contender cut" },
-      { section: SINGLES, to: "/channels", label: "Sell channels", hint: "What cards sell for by platform and consigner" },
-      { section: SINGLES, to: "/channels/comc", label: "COMC payouts", hint: "COMC auction results vs market by price band, and what you keep as store credit, cash or Blowout credit" },
-      { section: SINGLES, to: "/auction-timing", label: "Auction timing", hint: "When to put graded copies into the Fanatics weekly auction: crowding, surges, our copies scored" },
-      { section: SINGLES, to: "/data-checks", label: "Data checks", hint: "English cards from Surging Sparks on: graded prices that look wrong, and whether each set's sales are being collected" },
-      { section: PERFORMANCE, to: "/performance/bidding", label: "Bidding", hint: "What wins cost vs raw market, by whether grading was worth it and price band; win rate, your max bids" },
-      { section: PERFORMANCE, to: "/performance/outcomes", label: "Gradability & grades", hint: "Won copies on arrival (truly gradable?), what they graded vs the odds and gem rate when you bought" },
-      { section: SEALED, to: "/sealed/timing", label: "Sealed timing", hint: "Priority buys, best plays after release and after a reprint, set-by-set data" },
-      { section: SEALED, to: "/sealed/reprints", label: "Sealed reprints", hint: "Each set's price drops (reprints / waves) to confirm" },
-      { section: SEALED, to: "/sealed/supply", label: "Supply & demand", hint: "TCGplayer units listed, units sold, days of supply, sell-through and relisting per product" },
-      { section: SEALED, to: "/sealed/rejection", label: "Rejected vs homerun", hint: "Products the market rejected early (at or under distribution) vs homeruns: reprints and returns since" },
-      { section: SEALED, to: "/sealed/distribution", label: "Distribution prices", hint: "Store sheets: resale near market, deep under market (distribution-like), reprint backorders" },
-      { section: SEALED, to: "/sealed/bigbox", label: "Big-box stock", hint: "Micro Center shelf (via bookmarklet): what's in stock, how far under market, firesales" },
-      { section: SEALED, to: "/sealed/local-stores", label: "Local stores", hint: "Organized-play stores near home: player discounts, preorder terms, which to build a relationship with" },
-      { section: SEALED, to: "/sealed/backtest", label: "Sealed backtests", hint: "Mechanical buying rules replayed over every set's chart" },
-      { section: SEALED, to: "/sealed/pack-ev", label: "Graded pack EV", hint: "What a pack and each product of a set is worth when hits are graded if it pays" },
-    ],
-  },
-  {
-    label: "Tools",
-    items: [
-      { to: "/tools/watchlist", label: "Watchlist manager", hint: "Rules for the watchlist and hunt list; audits with an AI reviewer; accept or reject each suggestion" },
-    ],
-  },
-  ...SHARED,
-];
-
-function NavGroup({ g }: { g: NavEntry }) {
+function NavGroup({ g, activeTo }: { g: NavEntry; activeTo: string | null }) {
   const [open, setOpen] = useState(false);
+  const [left, setLeft] = useState(0);
   const loc = useLocation();
   const ref = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
   useEffect(() => setOpen(false), [loc.pathname, loc.search]);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    // The panel is fixed-positioned: close it if the row scrolls or the window resizes under it.
+    const shut = () => setOpen(false);
+    const row = ref.current?.parentElement;
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+    window.addEventListener("resize", shut);
+    row?.addEventListener("scroll", shut);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+      window.removeEventListener("resize", shut);
+      row?.removeEventListener("scroll", shut);
+    };
   }, [open]);
-  const active = g.items?.some((i) => loc.pathname === i.to || loc.pathname.startsWith(i.to + "/")) ?? false;
+  const show = (v: boolean) => {
+    if (v && btn.current) {
+      const r = btn.current.getBoundingClientRect();
+      setLeft(Math.max(8, Math.min(r.left, window.innerWidth - 288 - 8)));
+    }
+    setOpen(v);
+  };
+  const active = activeTo != null && g.items.some((i) => i.to === activeTo);
   return (
-    <div ref={ref} className="relative" onPointerEnter={(e) => e.pointerType === "mouse" && setOpen(true)} onPointerLeave={(e) => e.pointerType === "mouse" && setOpen(false)}>
-      <button onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="menu"
-        className={`text-sm flex items-center gap-1 py-3 ${active ? "text-white" : "text-gray-400 hover:text-gray-200"}`}>
+    <div ref={ref} className="shrink-0" onPointerEnter={(e) => e.pointerType === "mouse" && show(true)} onPointerLeave={(e) => e.pointerType === "mouse" && show(false)}>
+      <button ref={btn} onClick={() => show(!open)} aria-expanded={open} aria-haspopup="menu"
+        className={`text-sm flex items-center gap-1 py-3 whitespace-nowrap ${active ? "text-white" : "text-gray-400 hover:text-gray-200"}`}>
         {g.label}<span className={`text-[9px] transition-transform ${open ? "rotate-180" : ""}`}>▾</span>
       </button>
       {open && (
-        <div role="menu" className="absolute left-0 top-full -mt-1 w-72 max-h-[80vh] overflow-y-auto rounded-lg border border-gray-800 bg-gray-900 shadow-xl py-1 z-40">
-          {g.items!.map((i, n) => [
-            i.section && i.section !== g.items![n - 1]?.section && (
-              <div key={`${i.section}-h`} role="presentation" className={`px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-gray-500 ${n > 0 ? "mt-1 border-t border-gray-800" : ""}`}>{i.section}</div>
-            ),
-            <NavLink key={i.to} to={i.to} role="menuitem"
-              className={({ isActive }) => `block px-3 py-2 ${isActive ? "bg-gray-800/80" : "hover:bg-gray-800/60"}`}>
-              {({ isActive }) => (
-                <>
-                  <div className={`text-sm ${isActive ? "text-white" : "text-gray-200"}`}>{i.label}</div>
-                  <div className="text-[11px] text-gray-500">{i.hint}</div>
-                </>
-              )}
-            </NavLink>,
-          ])}
+        <div role="menu" style={{ left }} className="fixed top-12 -mt-1 w-72 max-w-[calc(100vw-1rem)] max-h-[80vh] overflow-y-auto rounded-lg border border-gray-800 bg-gray-900 shadow-xl py-1 z-40">
+          {g.items.map((i, n) => {
+            const on = i.to === activeTo;
+            return [
+              i.section && i.section !== g.items[n - 1]?.section && (
+                <div key={`${i.section}-h`} role="presentation" className={`px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-gray-500 ${n > 0 ? "mt-1 border-t border-gray-800" : ""}`}>{i.section}</div>
+              ),
+              <Link key={i.to} to={i.to} role="menuitem" aria-current={on ? "page" : undefined} onClick={() => setOpen(false)}
+                className={`block px-3 py-2 ${on ? "bg-gray-800/80" : "hover:bg-gray-800/60"}`}>
+                <div className={`text-sm ${on ? "text-white" : "text-gray-200"}`}>{i.label}</div>
+                <div className="text-[11px] text-gray-500">{i.hint}</div>
+              </Link>,
+            ];
+          })}
         </div>
       )}
     </div>
@@ -260,11 +158,8 @@ function Nav() {
     const to = switchTo(loc.pathname, g);
     if (to) navigate(to);
   };
-  const nav = game === "riftbound" ? NAV_RIFTBOUND : game === "mtg" ? NAV_MTG : NAV;
-  const linkCls = ({ isActive }: { isActive: boolean }) =>
-    isActive
-      ? "text-white text-sm"
-      : "text-gray-400 hover:text-gray-200 text-sm transition-colors";
+  const nav = MENUS[game];
+  const activeTo = activeItem(nav, loc.pathname, loc.search);
 
   return (
     <nav className="h-12 border-b border-gray-800 px-3 sm:px-6 flex items-center gap-3 sm:gap-6 sticky top-0 bg-gray-950 z-30 print:hidden">
@@ -276,10 +171,14 @@ function Nav() {
         </span>
       </NavLink>
       <GameSwitch game={game} onPick={pick} />
-      {nav.map((g) => g.to
-        ? <NavLink key={g.label} to={g.to} end={g.to === "/" || g.to === "/rb"} className={(a) => `${linkCls(a)} ${g.to === "/developer" ? "hidden sm:inline" : ""}`}>{g.label}</NavLink>
-        : <NavGroup key={g.label} g={g} />)}
-      <div className="ml-auto"><SignIn /></div>
+      <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {nav.map((g) => g.link
+          ? <Link key={g.label} to={g.items[0].to} aria-current={g.items[0].to === activeTo ? "page" : undefined} title={g.items[0].hint}
+              className={`shrink-0 whitespace-nowrap text-sm ${g.items[0].to === activeTo ? "text-white" : "text-gray-400 hover:text-gray-200 transition-colors"}`}>{g.label}</Link>
+          : <NavGroup key={g.label} g={g} activeTo={activeTo} />)}
+      </div>
+      <JumpTo game={game} />
+      <div className="shrink-0"><SignIn /></div>
     </nav>
   );
 }
