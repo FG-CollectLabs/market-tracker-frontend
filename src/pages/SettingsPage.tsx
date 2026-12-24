@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { settingsDiff } from "../lib/settingsDiff";
 import { fetchSettings, saveSettings, SEALED_KIND_LABEL, type SealedKind, type AnalysisSettings, type Grader, type ServiceTier, type SnipeRules, type CCRules, type GradeProfitRules, type TierRule, type SellFees } from "../lib/api";
 import { DEFAULT_GRADE_PROFIT, gradeProfitError } from "../lib/gradeProfit";
 import { sellFees, sellFeesError } from "../lib/sellFees";
@@ -527,6 +528,8 @@ export default function SettingsPage() {
         ))}
       </section>
 
+      {defaults && <SavedVsDefaults saved={s} defaults={defaults} />}
+
       {error && <ErrorMsg msg={error} />}
       <div className="flex flex-wrap items-center gap-3 sticky bottom-0 bg-gray-950/95 py-3 border-t border-gray-800">
         <button onClick={save} disabled={saving || !session}
@@ -543,5 +546,36 @@ export default function SettingsPage() {
         {saved && <span className="text-xs text-green-400">{saved}</span>}
       </div>
     </div>
+  );
+}
+
+const showVal = (v: unknown) => (v === undefined || v === null ? "—" : String(v));
+
+// Read-only: every setting that differs from the code's default (the form
+// above, unsaved edits included). "Reset to defaults" below changes them.
+function SavedVsDefaults({ saved, defaults }: { saved: AnalysisSettings; defaults: AnalysisSettings }) {
+  const rows = settingsDiff(saved as unknown as Record<string, unknown>, defaults as unknown as Record<string, unknown>);
+  return (
+    <section className="rounded-lg border border-gray-800 bg-gray-900 p-4 space-y-2">
+      <h2 className="text-sm font-semibold text-gray-100">Saved vs defaults</h2>
+      {rows.length === 0 ? (
+        <p className="text-xs text-gray-500">Every setting matches the default.</p>
+      ) : (
+        <table className="w-full text-xs">
+          <thead className="text-gray-500 text-left">
+            <tr><th className="py-1 pr-3 font-medium">Setting</th><th className="py-1 pr-3 font-medium">Saved</th><th className="py-1 pr-3 font-medium">Default</th></tr>
+          </thead>
+          <tbody className="divide-y divide-gray-800 text-gray-300">
+            {rows.map((r) => (
+              <tr key={r.path} title={r.path}>
+                <td className="py-1 pr-3">{r.label}</td>
+                <td className="py-1 pr-3 font-mono">{showVal(r.saved)}</td>
+                <td className="py-1 pr-3 font-mono text-gray-500">{showVal(r.default)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }

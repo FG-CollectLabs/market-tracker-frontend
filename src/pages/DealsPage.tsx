@@ -10,6 +10,7 @@ import { HelpDot } from "../components/HelpTip";
 import { PrepLegend, PrepTags, prepRowClass, usePrepMarks } from "../components/PrepMarks";
 import { SELL_SPEED_HELP, SellSpeedCell } from "../components/SellSpeed";
 import { formatCents } from "../lib/roi";
+import ConfidenceBadge from "../components/ConfidenceBadge";
 import { ACTION_STYLE } from "../components/BuyingGuide";
 import { Spinner, ErrorMsg } from "../components/Spinner";
 import { cardThumb } from "../lib/thumb";
@@ -201,6 +202,7 @@ function OpportunitiesTab({ kind, lang }: { kind: string; lang: "" | "en" | "ja"
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">
                     <Link to={`/cards/${encodeURIComponent(d.display_key)}`} className="text-gray-100 hover:text-indigo-300">{d.name}</Link>
+                    {d.confidence && <span className="ml-1.5"><ConfidenceBadge c={d.confidence} /></span>}
                     <div className="text-[11px] text-gray-500 font-mono">{d.set_code.replace(/^jp-/, "JP ").replace(/^cn-/, "CN ").toUpperCase()}</div>
                     {marks.on && <PrepTags entries={marks.entries(d.display_key)} watched={marks.watched.has(d.display_key)} grade={d.action.grade ?? ""} />}
                     {d.months_since_release != null && (

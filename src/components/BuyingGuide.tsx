@@ -5,6 +5,9 @@ import ReleaseVs from "./ReleaseVs";
 import { formatCents } from "../lib/roi";
 import { AsOf } from "./AsOf";
 import { Spinner, ErrorMsg } from "./Spinner";
+import ConfidenceBadge from "./ConfidenceBadge";
+import PriceFlag from "./PriceFlag";
+import { gemAgeText, netsText } from "../lib/dataChecks";
 
 const GRADE_LABEL: Record<string, string> = {
   raw: "Raw",
@@ -67,6 +70,7 @@ function GradeRow({ g }: { g: GradeAnalysis }) {
             <span title={SOURCE_LABEL[g.market.source] ?? g.market.source}>{money(g.market.cents)}</span>
           </AsOf>
         ) : "—"}
+        <PriceFlag mv={g.market} />
         {g.market && g.market.source !== "pricecharting" && <span className="block text-[10px] text-gray-500">{g.market.source === "ebay_sold_90d" ? "eBay sold" : "recent sales"}</span>}
       </Cell>
       <Cell dim={!graded}>
@@ -160,9 +164,13 @@ function GraderRow({ ev, minROI }: { ev: GradingEV; minROI: number }) {
   return (
     <tr>
       <td className="py-1.5 pr-3 text-gray-200 whitespace-nowrap">{GRADER_LABEL[ev.grader] ?? ev.grader}</td>
-      <td className="py-1.5 pr-3 text-gray-400 whitespace-nowrap">{ev.tier} · {money(ev.fee_cents)} · ~{ev.turnaround_days}d</td>
+      <td className="py-1.5 pr-3 text-gray-400 whitespace-nowrap">
+        {ev.tier} · {money(ev.fee_cents)} · ~{ev.turnaround_days}d
+        {ev.tier_note && <span className="block text-[10px] text-amber-300/80 whitespace-normal max-w-[16rem]">{ev.tier_note}</span>}
+      </td>
       <td className="py-1.5 pr-3 text-right tabular-nums" title={ev.p_top != null ? `${(ev.p10 * 100).toFixed(0)}% Gem Mint 10 + ${(ev.p_top * 100).toFixed(0)}% Pristine 10` : undefined}>
         {(ev.p10 * 100).toFixed(0)}%{ev.p_top != null && <span className="block text-[10px] text-gray-500">+{(ev.p_top * 100).toFixed(0)}% Pristine</span>}
+        {ev.gem_source && <span className="block text-[10px] text-gray-500" title={ev.gem_scope}>{ev.gem_source}</span>}
       </td>
       <td className="py-1.5 pr-3 text-right tabular-nums"
         title={`Raw x ${(1 + ev.sourcing_pct).toFixed(2)} sourcing + ${money(ev.fee_cents)} fee + ${money(ev.ship_cents)} shipping + ${money(ev.time_cost_cents)} money tied up`}>
@@ -175,6 +183,7 @@ function GraderRow({ ev, minROI }: { ev: GradingEV; minROI: number }) {
       <td className="py-1.5 pr-3 text-right tabular-nums">
         <span className={ev.roi >= minROI ? "text-green-400" : ev.roi < 0 ? "text-red-400" : "text-gray-200"}>{pct(ev.roi)}</span>
         <span className="block text-[10px] text-gray-500">{money(ev.ev_cents)}</span>
+        {ev.nets && <span className="block text-[10px] text-gray-500 whitespace-nowrap">{netsText(ev.nets)}</span>}
       </td>
       <td className="py-1.5 pr-3 text-right tabular-nums text-gray-300">{money(ev.max_raw_cents)}</td>
     </tr>
@@ -347,6 +356,13 @@ export default function BuyingGuide({ displayKey }: { displayKey: string }) {
       {!a && !error && <Spinner />}
       {a && (
         <>
+          {(a.confidence || a.in_check_scope) && (
+            <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400">
+              {a.confidence && <span className="flex items-center gap-1.5">Confidence <ConfidenceBadge c={a.confidence} /></span>}
+              {a.in_check_scope && ["psa", "cgc"].map((g) => <span key={g}>{gemAgeText(a.gem_rate_info?.[g], g)}</span>)}
+            </div>
+          )}
+
           {a.strategy && <StrategyBlock st={a.strategy} />}
 
           <div className="grid gap-2 md:grid-cols-2">
@@ -399,8 +415,15 @@ export default function BuyingGuide({ displayKey }: { displayKey: string }) {
                   {["psa", "cgc"].filter((g) => a.grading_by[g]).map((g) => <GraderRow key={g} ev={a.grading_by[g]} minROI={a.settings.min_roi} />)}
                 </tbody>
               </table>
+              {["psa", "cgc"].flatMap((g) => a.grading_by[g]?.excluded ?? []).map((x, i) => (
+                <div key={i} className="text-[11px] text-amber-300/80 mt-1">Left out: {x}</div>
+              ))}
             </div>
           )}
+
+          {Object.entries(a.grading_reason_by ?? {}).filter(([g]) => !a.grading_by?.[g]).map(([g, why]) => (
+            <div key={g} className="text-xs text-gray-400">No {GRADER_LABEL[g] ?? g} grading EV: {why}</div>
+          ))}
 
           {a.fair?.some((f) => f.high_cents) && (
             <div className="grid gap-3 md:grid-cols-2">

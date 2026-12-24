@@ -24,6 +24,8 @@ export default function SetFreshness({ sets, lang }: { sets: BrowseSet[]; lang: 
 
   const rows = useMemo(() => setFreshnessRows(sets, lang), [sets, lang]);
   const shown = useMemo(() => filterRows(rows, onlyOut, src), [rows, onlyOut, src]);
+  // The newest gem-rate week per set (the week the pop rows are for, not when they were pulled).
+  const weeks = useMemo(() => new Map(sets.map((x) => [x.code, { psa_pop: x.psa_gem_rate_week, cgc_pop: x.cgc_gem_rate_week }])), [sets]);
 
   const loadRechecks = useCallback(() => {
     if (!session) return;
@@ -62,6 +64,9 @@ export default function SetFreshness({ sets, lang }: { sets: BrowseSet[]; lang: 
           {c.state === "never" ? "never" : ago(c.at)}
           {c.state === "stale" && <span className="ml-1 text-[10px] uppercase text-red-400">stale</span>}
         </div>
+        {(s === "psa_pop" || s === "cgc_pop") && weeks.get(code)?.[s] && (
+          <div className="text-[10px] text-gray-500">week of {weeks.get(code)![s]}</div>
+        )}
         {rc && (
           <div className={`text-[10px] ${rc.status === "failed" ? "text-red-400" : open(rc) ? "text-indigo-300" : rc.status === "done" ? "text-green-400/90" : "text-gray-500"}`} title={rc.error ?? undefined}>
             {rc.status === "queued" ? "recheck queued…" : rc.status === "running" ? "rechecking now…" : rc.status === "done" ? `rechecked ${ago(rc.finished_at)}` : `recheck ${rc.status}`}
