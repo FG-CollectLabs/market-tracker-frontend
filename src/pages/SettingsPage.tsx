@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { fetchSettings, saveSettings, SEALED_KIND_LABEL, type SealedKind, type AnalysisSettings, type Grader, type ServiceTier, type SnipeRules, type CCRules, type GradeProfitRules, type TierRule } from "../lib/api";
+import { fetchSettings, saveSettings, SEALED_KIND_LABEL, type SealedKind, type AnalysisSettings, type Grader, type ServiceTier, type SnipeRules, type CCRules, type GradeProfitRules, type TierRule, type SellFees } from "../lib/api";
 import { DEFAULT_GRADE_PROFIT, gradeProfitError } from "../lib/gradeProfit";
+import { sellFees, sellFeesError } from "../lib/sellFees";
 import { useSession } from "../lib/auth";
 import { Spinner, ErrorMsg } from "../components/Spinner";
 import EbayAccountCard from "../components/EbayAccountCard";
@@ -144,9 +145,12 @@ export default function SettingsPage() {
   const setGP = (patch: Partial<GradeProfitRules>) => set({ grade_profit: { ...gp, ...patch } });
   const setRule = (k: "tier_s" | "tier_a" | "tier_b" | "tier_c", patch: Partial<TierRule>) => setGP({ [k]: { ...gp[k], ...patch } });
 
+  const fees = sellFees(s?.sell_venues);
+  const setFees = (patch: Partial<SellFees>) => set({ sell_venues: { ...(s?.sell_venues ?? {}), ...fees, ...patch } });
+
   const save = () => {
     if (!s) return;
-    const gpErr = s.grade_profit ? gradeProfitError(s.grade_profit) : null;
+    const gpErr = (s.grade_profit ? gradeProfitError(s.grade_profit) : null) ?? (s.sell_venues ? sellFeesError(sellFees(s.sell_venues)) : null);
     if (gpErr) {
       setError(gpErr);
       return;
@@ -243,6 +247,39 @@ export default function SettingsPage() {
         </Field>
         <Field label="Fanatics buyer's premium" hint="Added to every auction hammer price.">
           <Pct value={s.premium_pct} onChange={(v) => set({ premium_pct: v })} />
+        </Field>
+      </section>
+
+      <h2 id="selling-fees" className="text-xs font-semibold uppercase tracking-wide text-gray-500">Selling fees (Fanatics, eBay)</h2>
+      <section className="rounded-lg border border-gray-800 bg-gray-900 px-4 py-2 divide-y divide-gray-800">
+        <p className="py-2 text-xs text-gray-500">
+          The Pricing API's channels and the admin app's Stay or go use these. The eBay final value fee is the resale fee above.
+        </p>
+        <Field label="eBay: tax the fee is charged on" hint="eBay charges its final value fee on the sales tax too: fee = sale × resale fee × (1 + this).">
+          <Pct value={fees.ebay_fee_tax_pct} onChange={(v) => setFees({ ebay_fee_tax_pct: v })} step={0.25} />
+        </Field>
+        <Field label="Fanatics Buy Now: cash fee" hint="Paid in cash when the sale is under the threshold below.">
+          <Pct value={fees.fanatics_bin_fee_pct} onChange={(v) => setFees({ fanatics_bin_fee_pct: v })} step={0.25} />
+        </Field>
+        <Field label="Fanatics Buy Now: cash fee at or over the threshold" hint="At or over the threshold, cash costs this, so the payout taken is FanCash at face (no fee).">
+          <Pct value={fees.fanatics_bin_high_fee_pct} onChange={(v) => setFees({ fanatics_bin_high_fee_pct: v })} step={0.25} />
+        </Field>
+        <Field label="Fanatics Buy Now: threshold" hint="As a share of the guide (the quote's value). 120% by default.">
+          <Pct value={fees.fanatics_bin_high_at_pct} onChange={(v) => setFees({ fanatics_bin_high_at_pct: v })} step={5} />
+        </Field>
+        <Field label="Fanatics auction: seller bonus tier" hint="Added to the hammer on a cash payout (0% = 100% of the hammer, up to 15%). The FanCash payout adds the buyer's premium instead.">
+          <Pct value={fees.fanatics_auction_bonus_pct} onChange={(v) => setFees({ fanatics_auction_bonus_pct: v })} />
+        </Field>
+        <Field label="CGC through Fanatics: grading per card" hint="A cost-to-mint route next to CGC direct. $0 turns it off.">
+          <Money cents={fees.cgc_fanatics_grading_cents} onChange={(c) => setFees({ cgc_fanatics_grading_cents: c })} />
+        </Field>
+        <Field label="CGC through Fanatics: inbound per card" hint="Sending the card to Fanatics for it.">
+          <Money cents={fees.cgc_fanatics_inbound_cents} onChange={(c) => setFees({ cgc_fanatics_inbound_cents: c })} />
+        </Field>
+        <Field label="CGC through Fanatics: turnaround" hint="Calendar days. 0 = CGC's cheapest tier's turnaround.">
+          <input type="number" min={0} step={1} value={fees.cgc_fanatics_turnaround_days} className={`${inputCls} w-20`}
+            onChange={(e) => setFees({ cgc_fanatics_turnaround_days: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+          <span className="text-gray-500"> days</span>
         </Field>
       </section>
 
