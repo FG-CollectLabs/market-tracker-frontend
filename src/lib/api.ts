@@ -1432,13 +1432,18 @@ export async function setWatchTier(displayKeys: string[], tier: WatchTier | null
 
 // showPassed: also list the hits you passed on (with their review).
 // game: each game's watchlist is separate (the server defaults to Pokémon).
-export function fetchWatchlist(keysOnly = false, showPassed = false, game: "pokemon" | "riftbound" = "pokemon"): Promise<{ count: number; items: WatchItem[] }> {
+// watchlistPath: the Watchlist's URL, also the board key its refreshed rows are built for.
+export function watchlistPath(keysOnly = false, showPassed = false, game: "pokemon" | "riftbound" = "pokemon"): string {
   const q = new URLSearchParams();
   if (keysOnly) q.set("keys_only", "1");
   if (showPassed) q.set("show_passed", "1");
   if (game !== "pokemon") q.set("game", game);
   const qs = q.toString();
-  return boardFetch(`/v1/admin/watchlist${qs ? `?${qs}` : ""}`);
+  return `/v1/admin/watchlist${qs ? `?${qs}` : ""}`;
+}
+
+export function fetchWatchlist(keysOnly = false, showPassed = false, game: "pokemon" | "riftbound" = "pokemon"): Promise<{ count: number; items: WatchItem[] }> {
+  return boardFetch(watchlistPath(keysOnly, showPassed, game));
 }
 
 export function setAutoFanatics(displayKey: string, on: boolean): Promise<unknown> {
@@ -1830,6 +1835,12 @@ export interface GradeOdds {
   outline?: "confirmed" | "partial" | "open" | "ai_adjusted";
   // AI centering per side: where it stands and whether a person reviewed it
   ai_centering?: { front?: AISideState; back?: AISideState };
+  // When the tracker last read this copy from the pre-grader, the centering
+  // engine behind its outlines and when they were measured or corrected
+  // (collectibles-hq#76; optional until the backend and pre-grader ship them).
+  read_at?: string;
+  engine_version?: string;
+  measured_at?: string;
 }
 export type AICenteringState = "queued" | "running" | "proposed" | "applied" | "needs_me" | "borderline" | "skipped" | "failed" | "cancelled";
 export interface AISideState { ai_state?: AICenteringState | string; ai_reviewed?: boolean }
@@ -1883,8 +1894,34 @@ export function chainAICheck(items: { source: string; listing_id: string }[], fi
   return adminFetch(`/v1/admin/ai-check/chain`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items, filter, min_p: minP }) });
 }
 // Re-read odds + AI status from the pre-grader for these grade odds ids (up to 200).
-export function bulkRefreshOdds(ids: number[]): Promise<{ refreshed: number; failed: number; not_sent: number; ai_statuses: number; over_limit: number; limit: number }> {
-  return adminFetch(`/v1/admin/grade-odds/refresh-bulk`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
+// One id's result in a bulk refresh (collectibles-hq#76).
+export interface RefreshResult { id: number; listing_id?: string; display_key?: string; outcome: "updated" | "unchanged" | "failed" | "not_sent"; error?: string }
+
+// Re-read copies' saved pre-grades. board: the board URL the page shows; its
+// rows come back complete (rows) and the saved board is patched in place.
+// The fields after limit are optional until the backend change is deployed.
+export function bulkRefreshOdds(ids: number[], board?: string, signal?: AbortSignal): Promise<{
+  refreshed: number; failed: number; not_sent: number; ai_statuses: number; over_limit: number; limit: number;
+  updated?: number; unchanged?: number; results?: RefreshResult[]; rows?: unknown[]; board?: string; remaining_ids?: number[];
+}> {
+  return adminFetch(`/v1/admin/grade-odds/refresh-bulk`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, board }), signal });
+}
+
+// Tab return: which of these copies have a newer pre-grade than the page holds.
+export function checkNewerOdds(rows: { id: number; read_at?: string }[]): Promise<{ newer: number[]; predictor: "ok" | "unavailable" }> {
+  return adminFetch(`/v1/admin/grade-odds/newer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows }) });
+}
+
+// The PSA 10 gap report: live auctions where the pre-grader's own PSA 10 odds
+// and the tracker's adjusted odds differ by more than minGap.
+export interface Psa10Gap {
+  display_key: string; name: string; number: string; set_code: string; card_image_url?: string;
+  listing_id: string; url?: string; ends_at?: string;
+  pregrader_p10: number; pregrader_prior?: number; adjusted_p10: number; gem_rate?: number; gap_pts: number;
+  max_bid_cents?: number; ev_cents?: number;
+}
+export function fetchPsa10Gaps(minGap = 0.05): Promise<{ built_at: string; min_gap: number; rows: Psa10Gap[]; note?: string }> {
+  return adminFetch(`/v1/admin/grade-odds/psa10-gaps?min_gap=${minGap}`);
 }
 export function fetchAIStatus(copyIds: number[], feedIds: string[], refresh = false): Promise<{ statuses: Record<string, AIStatus> }> {
   const q = new URLSearchParams();
@@ -3594,11 +3631,18 @@ export function fetchWatchHunt(o: { seller?: string; years: number; gradeAt: num
 
 // Consigner board: every raw copy the tracked consigners have listed of a
 // tracked or watched card (hunt list or not), auctions soonest first.
-export function fetchConsignerBoard(o: { years: number; gradeAt: number; feeGrowth: number; valueSource?: ValueSource; kind?: "trusted" }): Promise<HuntListingsReport> {
+type ConsignerBoardParams = { years: number; gradeAt: number; feeGrowth: number; valueSource?: ValueSource; kind?: "trusted" };
+
+// consignerBoardPath: the board's URL, also the key its refreshed rows are built for.
+export function consignerBoardPath(o: ConsignerBoardParams): string {
   const q = new URLSearchParams({ years: String(o.years), grade_at: String(o.gradeAt), fee_growth: String(o.feeGrowth) });
   if (o.valueSource) q.set("value_source", o.valueSource);
   if (o.kind) q.set("kind", o.kind); // last: the server keeps this URL warm
-  return boardFetch(`/v1/admin/watchlist/board?${q}`);
+  return `/v1/admin/watchlist/board?${q}`;
+}
+
+export function fetchConsignerBoard(o: ConsignerBoardParams): Promise<HuntListingsReport> {
+  return boardFetch(consignerBoardPath(o));
 }
 
 // ---- Regrade board: slabs below the premium grade, cracked and resubmitted ----
@@ -3761,8 +3805,13 @@ export function saveBidResult(body: {
 }
 
 // Re-read a copy's odds from the grading predictor now (after a fix there).
-export function refreshGradeOdds(id: number): Promise<GradeOdds> {
-  return adminFetch(`/v1/admin/grade-odds/${id}/refresh`, { method: "POST" });
+// The ↻ answer: the copy's odds, plus (once the backend change is deployed)
+// whether they changed and the copy's complete row on board.
+export interface RefreshAnswer extends GradeOdds { outcome?: "updated" | "unchanged"; board?: string; row?: unknown; patched_boards?: number }
+
+export function refreshGradeOdds(id: number, board?: string, signal?: AbortSignal): Promise<RefreshAnswer> {
+  const q = board ? `?board=${encodeURIComponent(board)}` : "";
+  return adminFetch(`/v1/admin/grade-odds/${id}/refresh${q}`, { method: "POST", signal });
 }
 
 // "Check centering for all": never-sent listings (2+ photos) go to the

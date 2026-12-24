@@ -1,8 +1,13 @@
 import { AIReady, AutoMore, CheckAll, ChainCheck } from "./BoardTools";
 import { OutlineFilter, OutlineScope, outlineMatches, type OutlineFilterValue } from "./OutlineCheck";
 import { useOddsRefreshing } from "../lib/useOddsReload";
-import { Fragment, useEffect, useMemo, useState } from "react";
-import { fetchConsignerBoard, fetchSellerPage, putTrustedSeller, startSellerSweep, type HuntListing, type HuntListingsReport, type TrustedSeller, type ValueSource } from "../lib/api";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { BoardRowsContext, type BoardRowsValue } from "./BoardRows";
+import RefreshAllOdds from "./RefreshAllOdds";
+import Psa10GapReport from "./Psa10GapReport";
+import { mergeRows, setRowState, type RowState, type RowStates } from "../lib/rowRefresh";
+import { useTabReturnRefresh } from "../lib/useTabReturnRefresh";
+import { consignerBoardPath, fetchConsignerBoard, fetchSellerPage, putTrustedSeller, startSellerSweep, type HuntListing, type HuntListingsReport, type TrustedSeller, type ValueSource } from "../lib/api";
 import { MiniSpinner, Spinner, ErrorMsg } from "./Spinner";
 import { ShowFilter, countShows, showOf, type Show } from "./ActionCell";
 import type { HitReview } from "../lib/api";
@@ -78,17 +83,41 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const cols = useColumns("watchlist.board", LISTING_COLS, BOARD_COLS);
+  const [showGaps, setShowGaps] = useState(false);
+  // building with no saved copy yet: how long it has taken
+  const [buildStart, setBuildStart] = useState(() => Date.now());
+  const [, setTick] = useState(0); // re-render each second for the timer
+  useEffect(() => {
+    if (rep || err) return;
+    const t = window.setInterval(() => setTick((n) => n + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [rep, err]);
+
+  // Refreshed rows replace the ones shown (collectibles-hq#76): the board key
+  // is the URL fetched, so the server builds them at the same settings.
+  const boardParams = { years: 5, gradeAt: 4.5, feeGrowth: 0.03, valueSource: source || undefined, kind: boardKind };
+  const board = consignerBoardPath(boardParams);
+  const [rowStates, setRowStates] = useState<RowStates>({});
+  const merge = useCallback((rows: unknown[]) => {
+    setRep((r) => (r ? { ...r, listings: mergeRows(r.listings, rows as HuntListing[], (l) => l.listing_id) } : r));
+    setRowStates((m) => setRowState(m, (rows as HuntListing[]).map((l) => l.listing_id), null));
+  }, []);
+  const setState = useCallback((keys: string[], st: RowState | null) => setRowStates((m) => setRowState(m, keys, st)), []);
+  const rowsCtx = useMemo<BoardRowsValue>(() => ({ board, merge, states: rowStates, setState }), [board, merge, rowStates, setState]);
 
   useEffect(() => {
     let live = true;
     setLoading(true);
     setErr(null);
-    fetchConsignerBoard({ years: 5, gradeAt: 4.5, feeGrowth: 0.03, valueSource: source || undefined, kind: boardKind })
+    setBuildStart(Date.now());
+    // no endless spinner: a board that takes over 3 minutes is an error with Retry
+    const slow = window.setTimeout(() => { if (live) setErr("The board took over 3 minutes to build."); }, 180_000);
+    fetchConsignerBoard(boardParams)
       .then((r) => live && setRep(r))
       .catch((e) => live && setErr(String(e)))
-      .finally(() => { if (live) { setLoading(false); settle(oddsReload); } });
-    return () => { live = false; };
-  }, [source, oddsReload, scanned, settle, boardKind]);
+      .finally(() => { window.clearTimeout(slow); if (live) { setLoading(false); settle(oddsReload); } });
+    return () => { live = false; window.clearTimeout(slow); };
+  }, [source, oddsReload, scanned, settle, boardKind]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const base = useMemo(() => {
     const until = endsBefore(ending);
@@ -148,7 +177,18 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
     return [...by.values()].sort((a, b) => b.behind.length - a.behind.length);
   }, [rep]);
   const page = rows.slice(0, shown);
+  // Refresh all: every row matching the filters (including ones below "show more")
+  const refreshIds = useMemo(() => [...new Set(rows.filter((l) => l.grade_odds?.copy_id != null).map((l) => l.grade_odds!.id))], [rows]);
+  const listingOf = useMemo(() => new Map((rep?.listings ?? []).filter((l) => l.grade_odds).map((l) => [l.grade_odds!.id, l.listing_id])), [rep]);
+  const keysOf = (ids: number[]) => ids.map((id) => listingOf.get(id)).filter((x): x is string => !!x);
+  const onUpdating = (ids: number[], on: boolean) => setState(keysOf(ids), on ? { state: "updating" } : null);
+  const onFailed = (errors: Record<number, string>) => {
+    for (const [id, e] of Object.entries(errors)) setState(keysOf([Number(id)]), { state: "error", error: e });
+  };
+  useTabReturnRefresh(page, board, merge, onUpdating);
+  const elapsed = Math.max(0, Math.round((Date.now() - buildStart) / 1000));
   return (
+    <BoardRowsContext.Provider value={rowsCtx}>
     <div className="space-y-4">
       {trustedBoard ? <p className="text-sm text-gray-400 max-w-4xl">
         Every raw copy your trusted sellers have listed of a tracked card: sellers whose copies arrive gem-ready. Their stores are scanned like the
@@ -160,8 +200,9 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
       </p>}
       {trustedBoard && rep && <TrustedPanel sellers={rep.trust ?? []} onChange={() => setScanned((n) => n + 1)} />}
 
-      {err && <ErrorMsg msg={err} />}
-      {!rep && !err && <div className="text-sm text-gray-500 flex items-center gap-2"><Spinner /> Pricing every consigner copy (up to a minute the first time)…</div>}
+      {err && <div className="space-y-1"><ErrorMsg msg={err} />
+        <button onClick={() => setScanned((n) => n + 1)} className="text-xs text-indigo-300 hover:text-indigo-200">Retry</button></div>}
+      {!rep && !err && <div className="text-sm text-gray-500 flex items-center gap-2"><Spinner /> Building the board: {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")} (usually 1–1½ min; a saved copy shows at once once there is one)</div>}
       {rep && (
         <>
           <div className="flex flex-wrap items-end gap-1 border-b border-gray-800">
@@ -248,6 +289,11 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
             <ChainCheck listingIds={rows.filter((l) => (l.image_count == null || l.image_count >= 2)
               && (!l.grade_odds?.ai || ["not_checked", "failed", "skipped", "limited"].includes(l.grade_odds.ai.state))).map((l) => l.listing_id)} />
             <AIReady listingIds={rows.filter((l) => l.grade_odds?.ai?.state === "ready").map((l) => l.listing_id)} />
+            <RefreshAllOdds ids={refreshIds} board={board} scope="matching" onScreen={page.length} onRows={merge}
+              onUpdating={onUpdating} onFailed={onFailed} onReload={() => setScanned((n) => n + 1)} />
+            <button onClick={() => setShowGaps((v) => !v)} aria-pressed={showGaps}
+              title="Live auctions where the pre-grader's own PSA 10 odds and the tracker's adjusted odds (used for EV and max bid) differ by more than 5 points"
+              className={`px-2 py-1 rounded border text-xs ${showGaps ? "border-indigo-600 text-indigo-200" : "border-gray-700 text-gray-300 hover:bg-gray-800"}`}>PSA 10 gaps</button>
             <OutlineFilter value={outlineF} onChange={setOutlineF} />
             <OutlineScope ai label="Consigner board" listings={rows.filter((l) => l.grade_odds).map((l) => ({ source: "ebay", listing_id: l.listing_id }))} />
             {(show === "interested" || show === "bidding") && !pi.absent && (
@@ -256,6 +302,8 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
                   manual: !!(l.adj_ev?.needs_manual_centering || l.grade_odds?.status === "needs_manual_centering") }))} />
             )}
           </div>
+
+          {showGaps && <Psa10GapReport />}
 
           {expedite.length > 0 && (
             <div className="rounded-lg border border-fuchsia-900/50 bg-gray-900 p-3 space-y-1.5">
@@ -292,7 +340,8 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
                     return (
                       <Fragment key={l.listing_id}>
                         {head && <tr className="border-t border-gray-800 bg-gray-950/60"><td colSpan={cols.visible.length} className="py-1.5 px-3 text-[11px] font-semibold text-gray-300 uppercase tracking-wide">{day}</td></tr>}
-                        <ListingRow l={l} ids={cols.visible} ctx={{ bench: rep.params.benchmark, updating: refreshing.isPending(l.listing_id), review: reviewOf(l), onReview: (r) => setRv((m) => ({ ...m, [l.listing_id]: r })),
+                        <ListingRow l={l} ids={cols.visible} ctx={{ bench: rep.params.benchmark, updating: refreshing.isPending(l.listing_id) || rowStates[l.listing_id]?.state === "updating",
+                          stale: (() => { const st = rowStates[l.listing_id]; return st?.state === "error" ? st.error : undefined; })(), review: reviewOf(l), onReview: (r) => setRv((m) => ({ ...m, [l.listing_id]: r })),
                           pi: { status: piOf(l), onChanged: pi.reload } }} />
                       </Fragment>
                     );
@@ -306,6 +355,7 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
         </>
       )}
     </div>
+    </BoardRowsContext.Provider>
   );
 }
 

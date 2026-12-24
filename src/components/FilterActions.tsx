@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { announceOddsRefreshed } from "../lib/useOddsReload";
+import RefreshAllOdds from "./RefreshAllOdds";
 import { AI_LIMIT_LABEL, AI_LIMIT_TITLE, AI_PAUSED_LABEL, AI_PAUSED_TITLE, aiPauseChanged, isLimitError, isPausedError, useAIPause } from "../lib/aiPause";
-import { bulkAICheck, bulkAICount, bulkCheckGradeOdds, bulkRefreshOdds, chainAICheck, fetchPriceFreshness, pricesNote, refreshPrices, type AIState, type ChainFilter, type TargetHit } from "../lib/api";
+import { bulkAICheck, bulkAICount, bulkCheckGradeOdds, chainAICheck, fetchPriceFreshness, pricesNote, refreshPrices, type AIState, type ChainFilter, type TargetHit } from "../lib/api";
 
 // Bulk actions on the listings a board's filters are showing: pre-grade every
 // unchecked raw copy, run the full AI check on all of them, refresh all, and
@@ -29,9 +29,14 @@ const AI_BUSY: AIState[] = ["waiting_pregrade", "sending", "queued", "checking"]
 const oddsBusy = (h: TargetHit) => h.grade_odds != null && (h.grade_odds.status === "pending" || h.grade_odds.status === "measuring");
 const hasPhotos = (h: TargetHit) => h.image_count == null || h.image_count >= 2;
 
-export default function FilterActions({ hits, onReload, label }: { hits: TargetHit[]; onReload: () => void; label: string }) {
+// board / onRows: the Watchlist URL the page fetched, and how refreshed rows
+// (its cards) are swapped in (Refresh all, collectibles-hq#76).
+export default function FilterActions({ hits, onReload, label, board, onRows, onUpdating }: {
+  hits: TargetHit[]; onReload: () => void; label: string; board?: string; onRows?: (rows: unknown[]) => void;
+  onUpdating?: (ids: number[], on: boolean) => void;
+}) {
   const [runs, setRuns] = useState<Run[]>(loadRuns);
-  const [busy, setBusy] = useState<"" | Kind | "refresh" | "chain">("");
+  const [busy, setBusy] = useState<"" | Kind | "prices" | "chain">("");
   const pause = useAIPause();
   const [chainFilter, setChainFilter] = useState<ChainFilter>("ten_possible");
   // how fresh the shown cards' prices are (the ones you'd bid on)
@@ -45,7 +50,7 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
     return () => window.clearTimeout(t);
   }, [listingsKey, freshTick]); // eslint-disable-line react-hooks/exhaustive-deps
   const refreshAll = async () => {
-    setBusy("refresh"); setMsg(null);
+    setBusy("prices"); setMsg(null);
     try {
       const r = await refreshPrices(hits.slice(0, 500).map((h) => ({ source: h.source, listing_id: h.listing_id })));
       setMsg({ ok: !r.error, text: r.queued ? `Refreshing prices for ${r.queued} card${r.queued === 1 ? "" : "s"} (Fanatics, eBay Buy Nows, eBay solds): a few minutes.` : "Every card here was refreshed in the last 6 hours." });
@@ -193,18 +198,6 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
     } finally { setBusy(""); }
   };
 
-  const refresh = async () => {
-    setBusy("refresh"); setMsg(null);
-    try {
-      const r = await bulkRefreshOdds(toRefresh);
-      setMsg({ ok: r.failed === 0, text: `Refreshed ${r.refreshed} copies' odds and ${r.ai_statuses} AI statuses${r.failed ? ` · ${r.failed} failed` : ""}${r.over_limit ? ` · ${r.over_limit} over the ${r.limit} limit` : ""}.` });
-      announceOddsRefreshed();
-      onReload();
-    } catch (e) {
-      setMsg({ ok: false, text: `Refresh failed: ${e instanceof Error ? e.message : String(e)}` });
-    } finally { setBusy(""); }
-  };
-
   const btn = "px-2 py-1 rounded border text-xs disabled:opacity-40 disabled:cursor-default";
   const aiOff = !!pause?.all;
   const aiSpent = !aiOff && !!pause?.budget?.limit_reached;
@@ -237,10 +230,8 @@ export default function FilterActions({ hits, onReload, label }: { hits: TargetH
             className="w-10 rounded border border-gray-700 bg-gray-950 px-1 py-0.5 text-[11px] text-gray-200 tabular-nums" />}
           {chainFilter === "min_p" && <span>%</span>}
         </span>
-        <button disabled={busy !== "" || toRefresh.length === 0} onClick={refresh} className={`${btn} border-gray-700 text-gray-200 hover:bg-gray-800`}
-          title="Re-read every shown copy's odds and AI status from the pre-grader now">
-          {busy === "refresh" ? "Refreshing…" : `Refresh all (${toRefresh.length})`}
-        </button>
+        <RefreshAllOdds ids={toRefresh} board={board} scope="shown" disabled={busy !== ""} onReload={onReload} onUpdating={onUpdating}
+          onRows={(rows) => (onRows ? onRows(rows) : onReload())} />
         {msg && <span className={msg.ok ? "text-green-300" : "text-amber-300"}>{msg.text}</span>}
       </div>
       {fresh && fresh.count > 0 && (
