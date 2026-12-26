@@ -1,6 +1,7 @@
 import { authHeaders } from "./auth";
 import { applyBoardEdits, bidFields, liveEdits, recordEdit, type WatchTier } from "./boardEdits";
 import { parseBuiltAt, setBoardMeta } from "./boardMeta";
+import type { PSAPopRules } from "./psaPop";
 
 export type { WatchTier };
 
@@ -1025,6 +1026,7 @@ export interface AnalysisSettings {
   crack_damage_pct?: number;
   bid_win_share?: number; // suggested max bid: the share of a consigner's raw finals it beats
   gemrate_auto_refresh?: boolean; // weekly pop jobs fetch GemRate pages (off: blocked by GemRate; upload CSV exports instead)
+  psa_pop?: PSAPopRules; // PSA populations for owned slabs, read by fg-collect-core's daily job (optional until the backend ships it)
   ebay_ship_cents: number;
   ebay_envelope_cents?: number; // raw cards under ebay_envelope_max_cents ship as an eBay Standard Envelope
   ebay_envelope_max_cents?: number;

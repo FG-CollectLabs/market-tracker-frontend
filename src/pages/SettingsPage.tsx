@@ -7,6 +7,7 @@ import { useSession } from "../lib/auth";
 import { Spinner, ErrorMsg } from "../components/Spinner";
 import EbayAccountCard from "../components/EbayAccountCard";
 import PhotoInspectionSettings from "../components/PhotoInspectionSettings";
+import { clampPSAPop, type PSAPopRules } from "../lib/psaPop";
 
 const inputCls = "bg-gray-950 border border-gray-700 rounded px-1.5 py-0.5 text-gray-200 font-mono text-right";
 
@@ -400,6 +401,7 @@ export default function SettingsPage() {
             <input type="checkbox" checked={!!s.gemrate_auto_refresh} onChange={(e) => set({ gemrate_auto_refresh: e.target.checked })} /> On
           </label>
         </Field>
+        <PSAPopFields value={clampPSAPop(s.psa_pop)} onChange={(psa_pop) => set({ psa_pop })} />
         <Field label="Suggested max bid: win share" hint="The suggested max bid beats this share of the consigner's recent raw auction finals (measured against each card's raw market), never above what the copy is worth to you. Higher wins more often and pays more.">
           <Pct value={s.bid_win_share ?? 0.7} onChange={(v) => set({ bid_win_share: Math.min(0.95, Math.max(0.5, v)) })} step={5} />
         </Field>
@@ -579,3 +581,28 @@ function SavedVsDefaults({ saved, defaults }: { saved: AnalysisSettings; default
     </section>
   );
 }
+
+// PSA populations for owned slabs (collectibles-hq#136): read by fg-collect-core's daily job.
+function PSAPopFields({ value, onChange }: { value: PSAPopRules; onChange: (v: PSAPopRules) => void }) {
+  const set = (p: Partial<PSAPopRules>) => onChange(clampPSAPop({ ...value, ...p }));
+  const num = (v: string) => (v === "" ? 0 : Number(v));
+  return (
+    <>
+      <Field label="PSA population API enabled" hint="Read by fg-collect-core's daily job: dated PSA populations for the slabs you own (PSA slabs, and other slabs whose regrade to PSA pays). The cap counts slab intake's PSA calls too. Turn on only after PSA's daily limit and terms are confirmed.">
+        <label className="inline-flex items-center gap-2 text-gray-300">
+          <input type="checkbox" checked={value.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> On
+        </label>
+      </Field>
+      <Field label="PSA population daily cap" hint="PSA calls a UTC day, slab intake's included (0 to 100; 0 stops the job). Keep it under PSA's daily limit so intake always has calls left.">
+        <input type="number" min={0} max={100} value={value.daily_cap} className={`${inputCls} w-16`} onChange={(e) => set({ daily_cap: num(e.target.value) })} />
+      </Field>
+      <Field label="PSA population fresh days" hint="A card whose newest PSA population (from the API or a GemRate upload) is newer than this needs no read (1 to 365).">
+        <input type="number" min={1} max={365} value={value.fresh_days} className={`${inputCls} w-16`} onChange={(e) => set({ fresh_days: num(e.target.value) })} />
+      </Field>
+      <Field label="PSA population stale days" hint="A set whose newest PSA population is older than this is listed in the admin app's PSA populations view to upload (1 to 365).">
+        <input type="number" min={1} max={365} value={value.stale_days} className={`${inputCls} w-16`} onChange={(e) => set({ stale_days: num(e.target.value) })} />
+      </Field>
+    </>
+  );
+}
+
