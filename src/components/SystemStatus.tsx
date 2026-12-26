@@ -12,7 +12,7 @@ const GROUPS: { key: SystemCheck["group"]; title: string; sub: string }[] = [
   { key: "lxc106", title: "LXC 106 · database (proxmox5)", sub: "Postgres 15, database market_tracker" },
   { key: "agents", title: "AI worker pool", sub: "fgl-ai-worker on claude-workernode-1/2/3 (.219, .222, .221; run by Watchtower): claim the tracker's AI jobs over the LAN, one subscription each" },
   { key: "jobs", title: "Job queue", sub: "Work the workers claim, by kind" },
-  { key: "data", title: "Data feeds", sub: "Each ingest's last success against how often it should run" },
+  { key: "data", title: "Data feeds", sub: "Each ingest's last success against how often it should run, and each source's weekly sales against its usual week" },
 ];
 
 const DOT: Record<CheckStatus | "", string> = {

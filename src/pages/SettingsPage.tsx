@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { settingsDiff } from "../lib/settingsDiff";
-import { fetchSettings, saveSettings, SEALED_KIND_LABEL, type SealedKind, type AnalysisSettings, type Grader, type ServiceTier, type SnipeRules, type CCRules, type GradeProfitRules, type TierRule, type SellFees } from "../lib/api";
+import { fetchSettings, saveSettings, SEALED_KIND_LABEL, type SealedKind, type AnalysisSettings, type Grader, type ServiceTier, type SnipeRules, type CCRules, type GradeProfitRules, type SalesDropRules, type TierRule, type SellFees } from "../lib/api";
 import { DEFAULT_GRADE_PROFIT, gradeProfitError } from "../lib/gradeProfit";
 import { sellFees, sellFeesError } from "../lib/sellFees";
+import { DEFAULT_SALES_DROP, salesDropError } from "../lib/salesDrop";
 import { useSession } from "../lib/auth";
 import { Spinner, ErrorMsg } from "../components/Spinner";
 import EbayAccountCard from "../components/EbayAccountCard";
@@ -142,6 +143,9 @@ export default function SettingsPage() {
     set({ snipe: { ...base, ...patch } });
   };
 
+  const sd: SalesDropRules = { ...DEFAULT_SALES_DROP, ...(s?.sales_drop ?? {}) };
+  const setSalesDrop = (patch: Partial<SalesDropRules>) => set({ sales_drop: { ...sd, ...patch } });
+
   const gp: GradeProfitRules = { ...DEFAULT_GRADE_PROFIT, ...(s?.grade_profit ?? {}) };
   const setGP = (patch: Partial<GradeProfitRules>) => set({ grade_profit: { ...gp, ...patch } });
   const setRule = (k: "tier_s" | "tier_a" | "tier_b" | "tier_c", patch: Partial<TierRule>) => setGP({ [k]: { ...gp[k], ...patch } });
@@ -151,7 +155,8 @@ export default function SettingsPage() {
 
   const save = () => {
     if (!s) return;
-    const gpErr = (s.grade_profit ? gradeProfitError(s.grade_profit) : null) ?? (s.sell_venues ? sellFeesError(sellFees(s.sell_venues)) : null);
+    const gpErr = (s.grade_profit ? gradeProfitError(s.grade_profit) : null) ?? (s.sell_venues ? sellFeesError(sellFees(s.sell_venues)) : null) ??
+      (s.sales_drop ? salesDropError(s.sales_drop) : null);
     if (gpErr) {
       setError(gpErr);
       return;
@@ -414,6 +419,23 @@ export default function SettingsPage() {
         <Field label="Benchmark return" hint="What the money could earn in the S&P 500 (long-run ~10%/yr). The Timing page flags card categories that beat it after the selling fee.">
           <Pct value={s.benchmark_rate} onChange={(v) => set({ benchmark_rate: v })} step={0.5} />
           <span className="text-gray-500"> / yr</span>
+        </Field>
+      </section>
+
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Weekly sales alert</h2>
+      <section className="rounded-lg border border-gray-800 bg-gray-900 px-4 py-2 divide-y divide-gray-800">
+        <Field label="Weekly sales drop that warns" hint="A sales source (eBay, Fanatics, ...) shows a warning on the Developer status page when its last full week sold more than this much below its usual week.">
+          <Pct value={sd.drop_pct} onChange={(v) => setSalesDrop({ drop_pct: v })} step={5} />
+        </Field>
+        <Field label="Usual week: median of" hint="The usual week is the median of this many full weeks before the last full week (1 to 26).">
+          <input type="number" min={1} max={26} step={1} value={sd.baseline_weeks} className={`${inputCls} w-16`}
+            onChange={(e) => setSalesDrop({ baseline_weeks: Math.round(Number(e.target.value) || 0) })} />
+          <span className="text-gray-500"> weeks</span>
+        </Field>
+        <Field label="Minimum usual weekly sales" hint="Sources that usually sell fewer than this a week aren't checked: their numbers swing too much.">
+          <input type="number" min={0} step={1} value={sd.min_weekly_sales} className={`${inputCls} w-20`}
+            onChange={(e) => setSalesDrop({ min_weekly_sales: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+          <span className="text-gray-500"> a week</span>
         </Field>
       </section>
 

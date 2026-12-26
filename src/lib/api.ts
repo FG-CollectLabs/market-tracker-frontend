@@ -1017,6 +1017,7 @@ export interface AnalysisSettings {
   auto_prep?: AutoPrepRules;
   snipe?: SnipeRules;
   collector_crypt?: CCRules;
+  sales_drop?: SalesDropRules; // weekly sales alert on the Developer status page (optional until the backend ships it)
   grade_profit?: GradeProfitRules; // profit per graded copy and suggested tiers (optional until the backend ships it)
   out_of_print_months: number;
   crack_psa9_to_cgc10_rate: number;
@@ -2568,6 +2569,10 @@ export interface EndingAuction {
 }
 
 export type SnipeSignal = "under_mint" | "deep_discount" | "flip";
+
+// Weekly sales alert: warn when a source's last full week is more than drop_pct
+// below the median of the baseline_weeks before it (if that median is at least min_weekly_sales).
+export interface SalesDropRules { drop_pct: number; baseline_weeks: number; min_weekly_sales: number }
 
 export interface SnipeRules { mint_gap: number; discount: number; flip_margin: number }
 
