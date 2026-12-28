@@ -1,5 +1,16 @@
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { versionJson } from "./src/lib/versionFile.ts";
+
+// Writes dist/version.json: the commit being built (GITHUB_SHA in CI), "unknown" locally (collectibles-hq#192).
+const versionFile: Plugin = {
+  name: "version-json",
+  apply: "build",
+  generateBundle() {
+    this.emitFile({ type: "asset", fileName: "version.json", source: versionJson(process.env.GITHUB_SHA) });
+  },
+};
+
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
@@ -7,7 +18,7 @@ export default defineConfig(({ mode }) => {
   const isGhPages = env.VITE_GH_PAGES === "1";
   return {
     base: isGhPages ? "/" : "/",
-    plugins: [react()],
+    plugins: [react(), versionFile],
     server: {
       port: 5175,
       proxy: {
