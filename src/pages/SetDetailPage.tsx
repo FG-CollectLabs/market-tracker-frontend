@@ -26,7 +26,7 @@ import { formatCents, formatPct, evColor, GRADING_FEES } from "../lib/roi";
 import { gradeEv, type GradeEvResult, type GraderCfg, type GraderEv } from "../lib/gradeEv";
 import { useGamePrefs } from "../lib/prefs";
 import { getPokemonSetId, ptcgioCardUrl } from "../lib/ptcgio";
-import { AsOf, FreshnessChips } from "../components/AsOf";
+import { AsOf, FreshnessChips, StaleBlockLine } from "../components/AsOf";
 import { newest } from "../lib/freshness";
 
 // ---- shared ----------------------------------------------------------------
@@ -1278,6 +1278,7 @@ function GradedTab({ game, code }: { game: string; code: string }) {
           >{label}</button>
         ))}
       </div>
+      <StaleBlockLine source="pricecharting" dates={rows.flatMap(({ card }) => [card.raw_price_at, card.psa_9_at, card.psa_10_at, card.cgc_10_at])} />
       <div className="rounded-lg border border-gray-800 overflow-x-auto">
         <table className="w-full text-xs min-w-[1280px]">
           <thead className="bg-gray-900 text-gray-400">
@@ -1352,10 +1353,10 @@ function GradedTab({ game, code }: { game: string; code: string }) {
                         )}
                       </div>
                     </td>
-                    {show("raw")         && <td className="px-3 py-2.5 text-right text-gray-400 tabular-nums font-mono"><AsOf at={card.raw_price_at} label="Raw (PriceCharting)">{formatCents(card.raw_price_cents)}</AsOf></td>}
-                    {show("psa9")        && <td className="px-3 py-2.5 text-right text-gray-300 tabular-nums font-mono"><AsOf at={card.psa_9_at} label="PSA 9 (PriceCharting)">{formatCents(card.psa_9_cents)}</AsOf></td>}
-                    {show("psa10")       && <td className="px-3 py-2.5 text-right text-gray-300 tabular-nums font-mono"><AsOf at={card.psa_10_at} label="PSA 10 (PriceCharting)">{formatCents(card.psa_10_cents)}</AsOf></td>}
-                    {show("cgc10")       && <td className="px-3 py-2.5 text-right text-gray-300 tabular-nums font-mono"><AsOf at={card.cgc_10_at} label="CGC 10 (PriceCharting)">{formatCents(card.cgc_10_cents)}</AsOf></td>}
+                    {show("raw")         && <td className="px-3 py-2.5 text-right text-gray-400 tabular-nums font-mono"><AsOf at={card.raw_price_at} label="Raw (PriceCharting)" source="pricecharting">{formatCents(card.raw_price_cents)}</AsOf></td>}
+                    {show("psa9")        && <td className="px-3 py-2.5 text-right text-gray-300 tabular-nums font-mono"><AsOf at={card.psa_9_at} label="PSA 9 (PriceCharting)" source="pricecharting">{formatCents(card.psa_9_cents)}</AsOf></td>}
+                    {show("psa10")       && <td className="px-3 py-2.5 text-right text-gray-300 tabular-nums font-mono"><AsOf at={card.psa_10_at} label="PSA 10 (PriceCharting)" source="pricecharting">{formatCents(card.psa_10_cents)}</AsOf></td>}
+                    {show("cgc10")       && <td className="px-3 py-2.5 text-right text-gray-300 tabular-nums font-mono"><AsOf at={card.cgc_10_at} label="CGC 10 (PriceCharting)" source="pricecharting">{formatCents(card.cgc_10_cents)}</AsOf></td>}
                     {show("pristine")    && <td className="px-3 py-2.5 text-right text-gray-300 tabular-nums font-mono" title="CGC Pristine 10: 90-day sales median (2+ sales)">{formatCents(card.cgc_pristine_cents ?? null)}</td>}
                     {show("psa_gem")     && <td className="px-3 py-2.5 text-right">
                       <AsOf at={card.psa_pop_at} label={`PSA ${card.psa_gem_pop ?? "—"} gem of ${card.psa_total_pop ?? "—"} graded`}><GemBadge rate={ev.psaGem} /></AsOf>

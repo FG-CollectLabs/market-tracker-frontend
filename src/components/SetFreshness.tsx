@@ -5,11 +5,17 @@ import { useSession } from "../lib/auth";
 import { ago, shortDate } from "../lib/freshness";
 import { FRESH_LABELS, FRESH_SOURCES, filterRows, outOfDateCount, setFreshnessRows, type FreshCell, type FreshSource } from "../lib/setFreshness";
 import PopPaste from "./PopPaste";
+import type { BlockSource } from "../lib/api";
+import { staleBlockNote } from "../lib/sourceBlocks";
+import { useSourceBlocks } from "../lib/useSourceBlocks";
 
 // Sets › Data freshness: every tracked set in the language with the age of
 // its newest PriceCharting, Fanatics, PSA and CGC gem rate data, out-of-date
 // sets first. Signed in, each source can be rechecked from here (and gem
 // rates pasted). eBay isn't here: it comes from a weekly paid run.
+
+// The price source a freshness column depends on, when it can be blocked.
+const BLOCK_SOURCE: Partial<Record<FreshSource, BlockSource>> = { pricecharting: "pricecharting", fanatics: "fanatics_sales" };
 
 type Rechecks = Record<string, Partial<Record<string, RecheckStatus>>>;
 const open = (rc?: RecheckStatus) => !!rc && (rc.status === "queued" || rc.status === "running");
@@ -21,6 +27,7 @@ export default function SetFreshness({ sets, lang }: { sets: BrowseSet[]; lang: 
   const [rechecks, setRechecks] = useState<Rechecks>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<Record<string, string>>({});
+  const blocks = useSourceBlocks();
 
   const rows = useMemo(() => setFreshnessRows(sets, lang), [sets, lang]);
   const shown = useMemo(() => filterRows(rows, onlyOut, src), [rows, onlyOut, src]);
@@ -64,6 +71,10 @@ export default function SetFreshness({ sets, lang }: { sets: BrowseSet[]; lang: 
           {c.state === "never" ? "never" : ago(c.at)}
           {c.state === "stale" && <span className="ml-1 text-[10px] uppercase text-red-400">stale</span>}
         </div>
+        {c.state === "stale" && BLOCK_SOURCE[s] && (() => {
+          const note = staleBlockNote(blocks, BLOCK_SOURCE[s]!, c.at);
+          return note ? <div className="text-[10px] text-amber-300/90 max-w-[14rem]">⛔ {note}</div> : null;
+        })()}
         {(s === "psa_pop" || s === "cgc_pop") && weeks.get(code)?.[s] && (
           <div className="text-[10px] text-gray-500">week of {weeks.get(code)![s]}</div>
         )}

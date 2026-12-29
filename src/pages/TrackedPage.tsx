@@ -44,6 +44,8 @@ import {
 import { formatCents } from "../lib/roi";
 import { Spinner, ErrorMsg } from "../components/Spinner";
 import { AsOf } from "../components/AsOf";
+import { staleBlockNote } from "../lib/sourceBlocks";
+import { useSourceBlocks } from "../lib/useSourceBlocks";
 import { FRESH_TEXT, OLD_DAYS, STALE_DAYS, ago, freshness, shortDate } from "../lib/freshness";
 import {
   DEFAULT_GRADING, cgcMath, gradeScore, gradingMath, monthsSince,
@@ -383,15 +385,18 @@ function MarketEvCells({ psa, cgc }: { psa: GradingMath | null; cgc: CgcMath | n
 // ---- cells ------------------------------------------------------------------------
 
 function PcCell({ price }: { price: PcPrice | undefined }) {
+  const blocks = useSourceBlocks();
   if (!price) return <span className="text-gray-700">—</span>;
   const f = freshness(price.captured_at);
+  const note = staleBlockNote(blocks, "pricecharting", price.captured_at);
   return (
     <span
       className={`tabular-nums font-mono ${FRESH_TEXT[f]}`}
-      title={`PriceCharting · week of ${price.week_start_date} · captured ${shortDate(price.captured_at)} (${ago(price.captured_at)})`}
+      title={`PriceCharting · week of ${price.week_start_date} · captured ${shortDate(price.captured_at)} (${ago(price.captured_at)})${note ? `\n${note}` : ""}`}
     >
       {formatCents(price.cents)}
       {f === "late" && <span className="text-amber-600 ml-0.5">•</span>}
+      {note && <span className="ml-0.5 text-[10px] text-amber-400" aria-label={note}>⛔</span>}
     </span>
   );
 }
@@ -558,7 +563,7 @@ function PriceCell({ c, k, src }: { c: TrackedCard; k: "raw" | "psa-9" | "psa-10
   const fan = k !== "raw" && src === "fanatics" ? c.sales.fanatics?.[k] : undefined;
   if (fan?.median_all_in_cents != null) {
     return (
-      <AsOf at={fan.last_recorded_at} label={`Fanatics median all-in (${fan.sold_window} sold in window)`}>
+      <AsOf at={fan.last_recorded_at} label={`Fanatics median all-in (${fan.sold_window} sold in window)`} source="fanatics_sales">
         <span className="tabular-nums font-mono text-yellow-200/90">{formatCents(fan.median_all_in_cents)}</span>
       </AsOf>
     );

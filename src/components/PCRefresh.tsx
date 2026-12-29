@@ -1,5 +1,7 @@
-import { useState } from "react";
-import { refreshPriceCharting, type PCRefreshResult, type PCRefreshRow } from "../lib/api";
+import { useEffect, useState } from "react";
+import { refreshPriceCharting, type PCRefreshResult, type PCRefreshRow, type SourceBlock } from "../lib/api";
+import { activeBlock, blockFromError, blockMessage } from "../lib/sourceBlocks";
+import { loadSourceBlocks } from "../lib/useSourceBlocks";
 
 // Refresh a set's PriceCharting prices now (raw, PSA 9, PSA 10), for a set
 // that moves faster than the weekly read: read its PriceCharting page in
@@ -41,11 +43,28 @@ export default function PCRefresh({ game, code, pageUrl, label = "Refresh prices
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [res, setRes] = useState<PCRefreshResult | null>(null);
+  // PriceCharting backed off (it blocks us): shown when the dialog opens, and
+  // when "Read from PriceCharting" comes back blocked.
+  const [block, setBlock] = useState<SourceBlock | undefined>();
+
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    loadSourceBlocks(true).then((bs) => live && setBlock(activeBlock(bs, "pricecharting")));
+    return () => { live = false; };
+  }, [open]);
 
   const run = async (save: boolean, fromText: boolean) => {
     setBusy(save ? "save" : fromText ? "paste" : "read"); setErr("");
-    try { setRes(await refreshPriceCharting(code, { game, text: fromText ? text : "", save })); }
-    catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    try {
+      setRes(await refreshPriceCharting(code, { game, text: fromText ? text : "", save }));
+      if (!fromText) setBlock(undefined); // read fine: not blocked any more
+    }
+    catch (e) {
+      const b = blockFromError(e);
+      if (b) setBlock(b);
+      else setErr(e instanceof Error ? e.message : String(e));
+    }
     finally { setBusy(""); }
   };
   const moved = (r: PCRefreshRow) => {
@@ -72,6 +91,12 @@ export default function PCRefresh({ game, code, pageUrl, label = "Refresh prices
               Raw (Ungraded), PSA 9 (Grade 9) and PSA 10 for every card, stored as this week&apos;s PriceCharting prices so grading EV,
               the set&apos;s analytics and the watchlist use them right away. Preview first, then save.
             </p>
+            {block && (
+              <div className="rounded border border-amber-800 bg-amber-950/30 p-2 text-amber-200">
+                <p>{blockMessage(block)}</p>
+                <p className="text-amber-300/80">Reading the page is paused until then. Pasting the table below still works.</p>
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <button onClick={() => run(false, false)} disabled={!!busy}
                 className="px-2 py-1 rounded border border-indigo-800 text-indigo-200 hover:bg-indigo-950/60 disabled:opacity-40">
@@ -79,7 +104,7 @@ export default function PCRefresh({ game, code, pageUrl, label = "Refresh prices
               </button>
               {pageUrl && <a href={pageUrl} target="_blank" rel="noreferrer" className="text-indigo-300 hover:text-indigo-200">open the page ↗</a>}
             </div>
-            <details>
+            <details open={block ? true : undefined}>
               <summary className="cursor-pointer text-gray-400">Or paste the page (if reading fails)</summary>
               <p className="mt-1 text-gray-500">
                 On the PriceCharting set page, scroll to the bottom so every card has loaded, then Ctrl+A, Ctrl+C and paste here.

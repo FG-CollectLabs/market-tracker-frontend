@@ -66,7 +66,8 @@ function GradeRow({ g }: { g: GradeAnalysis }) {
       <td className="py-1.5 pr-3 whitespace-nowrap text-gray-200">{GRADE_LABEL[g.grade] ?? g.grade}</td>
       <Cell>
         {g.market ? (
-          <AsOf at={g.market.as_of} label={SOURCE_LABEL[g.market.source] ?? g.market.source}>
+          <AsOf at={g.market.as_of} label={SOURCE_LABEL[g.market.source] ?? g.market.source}
+            source={g.market.source === "pricecharting" ? "pricecharting" : undefined} inline>
             <span title={SOURCE_LABEL[g.market.source] ?? g.market.source}>{money(g.market.cents)}</span>
           </AsOf>
         ) : "—"}
