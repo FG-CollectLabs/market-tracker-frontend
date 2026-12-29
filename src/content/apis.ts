@@ -161,6 +161,7 @@ export const PUBLISHED: PublishedApi[] = [
           g("GET", "/v1/automation"),
           g("GET", "/v1/agent/findings"),
           g("GET", "/v1/ingest-runs"),
+          g("GET", "/v1/source-blocks", "price sources backed off while they block us or are down (since, next try, last good read)"),
         ],
       },
       {

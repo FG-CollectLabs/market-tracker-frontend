@@ -7,6 +7,41 @@ export type { WatchTier };
 
 const BASE = import.meta.env.VITE_API_URL ?? "";
 
+// ApiError: a non-2xx answer from an admin or board call. The message is the
+// same "<status>: <message>" as before; status, code and body let a page read
+// a structured error (e.g. a source_blocked 503 with its block).
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  body?: unknown;
+  constructor(message: string, status = 0, code?: string, body?: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.body = body;
+  }
+}
+
+// errorFrom reads a failed response into an ApiError.
+async function errorFrom(res: Response): Promise<ApiError> {
+  const text = await res.text().catch(() => "");
+  let msg = text;
+  let body: unknown;
+  let code: string | undefined;
+  try {
+    body = JSON.parse(text);
+    if (body && typeof body === "object") {
+      const b = body as { message?: unknown; code?: unknown };
+      if (typeof b.message === "string") msg = b.message;
+      if (typeof b.code === "string") code = b.code;
+    }
+  } catch {
+    /* not JSON */
+  }
+  return new ApiError(res.status === 401 ? "Sign in with Google to do this" : `${res.status}: ${msg}`, res.status, code, body);
+}
+
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`);
   if (!res.ok) {
@@ -726,16 +761,7 @@ export interface HistoryImport {
 
 async function adminFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, { ...init, headers: { ...(await authHeaders()), ...(init?.headers ?? {}) } });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    let msg = body;
-    try {
-      msg = JSON.parse(body).message ?? body;
-    } catch {
-      /* not JSON */
-    }
-    throw new Error(res.status === 401 ? "Sign in with Google to do this" : `${res.status}: ${msg}`);
-  }
+  if (!res.ok) throw await errorFrom(res);
   return res.json() as Promise<T>;
 }
 
@@ -745,16 +771,7 @@ async function adminFetch<T>(path: string, init?: RequestInit): Promise<T> {
 // to boardMeta for the page to show. Admin boards send the sign-in token.
 async function boardFetch<T>(path: string, admin = true): Promise<T> {
   const res = await fetch(`${BASE}${path}`, admin ? { headers: await authHeaders() } : undefined);
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    let msg = body;
-    try {
-      msg = JSON.parse(body).message ?? body;
-    } catch {
-      /* not JSON */
-    }
-    throw new Error(res.status === 401 ? "Sign in with Google to do this" : `${res.status}: ${msg}`);
-  }
+  if (!res.ok) throw await errorFrom(res);
   const data = (await res.json()) as T;
   const builtAt = parseBuiltAt(res.headers.get("X-Cache-Built-At"));
   setBoardMeta(path, { builtAt, updating: res.headers.get("X-Cache-Updating") === "1", fetchedAt: Date.now() });
@@ -3041,6 +3058,7 @@ export interface SystemCheck {
   status: CheckStatus;
   detail?: string;
   last_at?: string;
+  block?: SourceBlock; // a backed-off price source (block-<source> checks); newer backends only
 }
 
 export interface SystemStatus {
@@ -3048,10 +3066,54 @@ export interface SystemStatus {
   slot_minutes: number;
   checks: SystemCheck[];
   history: Record<string, ("" | CheckStatus)[]>; // per check, the last 24 h in slots (oldest first)
+  source_blocks?: SourceBlock[]; // newer backends only
 }
 
 export function fetchSystemStatus(): Promise<SystemStatus> {
   return adminFetch("/v1/admin/system-status");
+}
+
+// ---- blocked price sources (GET /v1/source-blocks; public) -------------------
+// The tracker backs off from a price source that blocks it or is down and
+// tries again later (15 min, doubling to 6 h). All fields optional: an older
+// backend has no such route, and then nothing is shown.
+
+export type BlockSource = "pricecharting" | "fanatics_sales";
+
+export interface SourceBlock {
+  source: string;
+  blocked: boolean;
+  since?: string;
+  retry_at?: string;
+  failures?: number;
+  last_failure_at?: string;
+  last_reason?: string;
+  last_good_at?: string;
+  message?: string; // the backend's sentence, in UTC
+}
+
+// parseSourceBlocks: the sources from a /v1/source-blocks body; [] for
+// anything missing or garbled.
+export function parseSourceBlocks(j: unknown): SourceBlock[] {
+  if (!j || typeof j !== "object") return [];
+  const list = (j as { sources?: unknown }).sources;
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (b): b is SourceBlock =>
+      !!b && typeof b === "object" && typeof (b as SourceBlock).source === "string" && typeof (b as SourceBlock).blocked === "boolean",
+  );
+}
+
+// fetchSourceBlocks never fails: an old backend (404), a network error or a
+// bad body all give [].
+export async function fetchSourceBlocks(): Promise<SourceBlock[]> {
+  try {
+    const res = await fetch(`${BASE}/v1/source-blocks`);
+    if (!res.ok) return [];
+    return parseSourceBlocks(await res.json());
+  } catch {
+    return [];
+  }
 }
 
 // A set's core numbers per rarity tier (GET /v1/analysis/set-tiers).

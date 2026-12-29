@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { blockMessage } from "../lib/sourceBlocks";
 import { fetchSystemStatus, type CheckStatus, type SystemCheck, type SystemStatus as Data } from "../lib/api";
 import { useSession } from "../lib/auth";
 
@@ -35,6 +36,9 @@ function Strip({ slots, minutes }: { slots?: ("" | CheckStatus)[]; minutes: numb
     </div>
   );
 }
+
+// A blocked price source's check reads in the viewer's local time.
+const detailOf = (c: SystemCheck) => (c.block ? blockMessage(c.block) : c.detail);
 
 export default function SystemStatus() {
   const session = useSession();
@@ -76,7 +80,7 @@ export default function SystemStatus() {
           {problems.map((c) => (
             <div key={c.id} className="text-xs text-gray-300 flex gap-2">
               <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${DOT[c.status]}`} />
-              <span><b className="text-gray-100">{c.name}</b>{c.where ? <span className="text-gray-500"> · {c.where}</span> : null}: {c.detail}</span>
+              <span><b className="text-gray-100">{c.name}</b>{c.where ? <span className="text-gray-500"> · {c.where}</span> : null}: {detailOf(c)}</span>
             </div>
           ))}
         </section>
@@ -100,7 +104,7 @@ export default function SystemStatus() {
                       <span className="text-gray-100">{c.name}</span>
                       {c.where && <span className="text-xs text-gray-500 truncate">{c.where}</span>}
                     </div>
-                    {c.detail && <div className="text-xs text-gray-400 ml-[18px] break-words">{c.detail}</div>}
+                    {c.detail && <div className="text-xs text-gray-400 ml-[18px] break-words">{detailOf(c)}</div>}
                   </div>
                   <div className="ml-[18px] md:ml-0 overflow-x-auto"><Strip slots={data.history[c.id]} minutes={data.slot_minutes} /></div>
                 </div>
