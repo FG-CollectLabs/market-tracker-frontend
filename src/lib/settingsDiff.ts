@@ -38,6 +38,9 @@ function diffGraders(saved: unknown, defs: unknown, out: SettingDiff[]) {
     if (sg.ship_cents !== dg.ship_cents) {
       out.push({ path: `${base}.ship_cents`, label: `${key.toUpperCase()} shipping (cents)`, saved: sg.ship_cents, default: dg.ship_cents });
     }
+    if ((sg.return_ship_cents ?? 0) !== (dg.return_ship_cents ?? 0)) {
+      out.push({ path: `${base}.return_ship_cents`, label: `${key.toUpperCase()} return shipping (cents)`, saved: sg.return_ship_cents ?? 0, default: dg.return_ship_cents ?? 0 });
+    }
     const tiers = (g: Obj) => (Array.isArray(g.tiers) ? (g.tiers as unknown[]).filter(isObj) : []);
     const st = new Map(tiers(sg).map((t) => [String(t.name), t]));
     const dt = new Map(tiers(dg).map((t) => [String(t.name), t]));

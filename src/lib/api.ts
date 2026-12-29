@@ -1048,6 +1048,7 @@ export interface ServiceTier {
 export interface Grader {
   name: string;
   ship_cents: number; // per card, both ways
+  return_ship_cents?: number; // part of ship_cents that is the trip back (Pricing API 1.41); 0/absent = not set
   tiers: ServiceTier[];
 }
 
