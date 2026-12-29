@@ -280,6 +280,9 @@ export const PUBLISHED: PublishedApi[] = [
         title: "Settings, tagging, jobs, status",
         endpoints: [
           g("PUT", "/v1/admin/settings"),
+          g("GET", "/v1/admin/no-data-days", "marks and clears in a range"),
+          g("PUT", "/v1/admin/no-data-days", "set or clear a day"),
+          g("POST", "/v1/admin/no-data-days/scan", "re-scan a range; API only"),
           g("GET", "/v1/admin/settings-audit"),
           g("PUT", "/v1/admin/automation"),
           g("POST", "/v1/admin/jobs", "enqueue a job"),

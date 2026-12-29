@@ -4,6 +4,7 @@ import {
   type CardAnalysis, type CardHistory, type EVWorking, type GradingEV, type MarketValue, type PcHistoryWeek, type PriceReading,
 } from "../lib/api";
 import { formatCents } from "../lib/roi";
+import { countText, noDataNote, soldTotals } from "../lib/fanaticsWeeks";
 
 // One card at a glance: each grade's price and where it came from, the
 // gem rates, and the grading math worked out line by line, so a score's
@@ -266,13 +267,13 @@ export function WeeklyVsPc({ displayKey, initial = "psa-10", weeks = 26 }: { dis
       return null;
     };
     return h.fanatics
-      .filter((f) => f.group === g.group && f.sold > 0)
+      // weeks with sales, and weeks with no data at all (shown as "no data")
+      .filter((f) => f.group === g.group && ((f.sold ?? 0) > 0 || (f.sold === null && (f.no_data_days ?? 0) >= 7)))
       .sort((x, y) => y.week_start_date.localeCompare(x.week_start_date))
       .map((f) => ({ f, pc: pcAt(f.week_start_date) }));
   }, [h, g]);
   if (!h) return null;
-  const sold = rows.reduce((n, r) => n + r.f.sold, 0);
-  const avg = sold ? rows.reduce((n, r) => n + (r.f.avg_cents ?? 0) * r.f.sold, 0) / sold : null;
+  const { sold, avgCents: avg, noDataWeeks } = soldTotals(rows.map((r) => r.f));
   const gaps = rows.filter((r) => r.pc && r.f.avg_cents != null).map((r) => r.f.avg_cents! / r.pc!.cents - 1);
   const gap = gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : null;
   const gapCls = (v: number) => (v < -0.1 ? "text-green-400" : v > 0.1 ? "text-amber-300" : "text-gray-300");
@@ -303,10 +304,14 @@ export function WeeklyVsPc({ displayKey, initial = "psa-10", weeks = 26 }: { dis
           <tbody className="divide-y divide-gray-800/70 text-gray-300">
             {rows.map(({ f, pc }) => {
               const d = pc && f.avg_cents != null ? f.avg_cents / pc.cents - 1 : null;
+              const note = noDataNote(f);
               return (
                 <tr key={f.week_start_date}>
                   <td className="py-1 pr-2 text-gray-400">{f.week_start_date}</td>
-                  <td className="py-1 pr-2 text-right">{f.sold}<span className="text-gray-600"> ({f.auctions} auc{f.buy_now ? ` · ${f.buy_now} BIN` : ""})</span></td>
+                  <td className="py-1 pr-2 text-right">
+                    {f.sold == null ? <span className="text-gray-500">{countText(f.sold)}</span> : <>{f.sold}<span className="text-gray-600"> ({f.auctions ?? 0} auc{f.buy_now ? ` · ${f.buy_now} BIN` : ""})</span></>}
+                    {note && <span className="text-gray-500"> · {note}</span>}
+                  </td>
                   <td className="py-1 pr-2 text-right font-mono text-gray-100">{money(f.avg_cents)}</td>
                   <td className="py-1 pr-2 text-right font-mono">{money(f.median_cents)}</td>
                   <td className="py-1 pr-2 text-right text-gray-500">{f.min_cents != null ? `${money(f.min_cents)} – ${money(f.max_cents)}` : "—"}</td>
@@ -318,7 +323,7 @@ export function WeeklyVsPc({ displayKey, initial = "psa-10", weeks = 26 }: { dis
               );
             })}
             <tr className="border-t border-gray-700 font-medium">
-              <td className="py-1 pr-2 text-gray-400">{weeks} weeks</td>
+              <td className="py-1 pr-2 text-gray-400">{weeks} weeks{noDataWeeks > 0 && <span className="text-gray-600"> ({noDataWeeks} {noDataWeeks === 1 ? "week" : "weeks"} no data)</span>}</td>
               <td className="py-1 pr-2 text-right">{sold}</td>
               <td className="py-1 pr-2 text-right font-mono text-gray-100">{money(avg != null ? Math.round(avg) : null)}</td>
               <td colSpan={3} />

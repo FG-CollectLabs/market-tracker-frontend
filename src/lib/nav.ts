@@ -36,6 +36,7 @@ const SETTINGS: NavEntry = {
   items: [
     { to: "/settings", label: "Settings", hint: "Grading costs, fees, value source" },
     { to: "/automation", label: "Automation", hint: "Scheduled jobs and card priority" },
+    { to: "/no-data-days", label: "No-data days", aliases: ["outage", "false zero", "no data"], hint: "Days a source had no data (outages, false zeros): see, set or clear them" },
     { to: "/shops", label: "Shops", hint: "Online shops the sealed watchlist checks; shipping and tax per shop" },
     { to: "/developer", label: "Developer", hint: "APIs, architecture, roadmap" },
   ],
@@ -170,7 +171,7 @@ export const MENUS: Record<Game, NavEntry[]> = { pokemon: POKEMON, riftbound: RI
 // Pages that exist in both games, for the switch to land on the same page.
 export const TWIN: [string, string][] = [["/watchlist", "/rb/watchlist"], ["/deals", "/rb/deals"], ["/timing", "/rb/timing"], ["/pcg", "/rb/pcg"]];
 export const POKEMON_ANALYTICS = ["/rankings", "/channels", "/channels/comc", "/promos", "/windows"];
-export const SHARED_PATHS = ["/settings", "/automation", "/developer", "/roadmap", "/cards/"];
+export const SHARED_PATHS = ["/settings", "/automation", "/no-data-days", "/developer", "/roadmap", "/cards/"];
 
 export function gameOf(path: string, last: Game): Game {
   if (path === "/rb" || path.startsWith("/rb/")) return "riftbound";

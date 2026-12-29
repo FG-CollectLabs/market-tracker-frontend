@@ -33,6 +33,7 @@ import WatchlistPage from "./pages/WatchlistPage";
 import WatchManagerPage from "./pages/WatchManagerPage";
 import SellAvenuesPage from "./pages/SellAvenuesPage";
 import AutomationPage from "./pages/AutomationPage";
+import NoDataDaysPage from "./pages/NoDataDaysPage";
 import SealedTodoPage from "./pages/SealedTodoPage";
 import SealedTimingPage from "./pages/SealedTimingPage";
 import SealedSupplyPage from "./pages/SealedSupplyPage";
@@ -241,6 +242,7 @@ export default function App() {
             <Route path="/channels/comc" element={<ComcPage />} />
             <Route path="/prep" element={<BuyingPrepPage />} />
             <Route path="/automation" element={<AutomationPage />} />
+            <Route path="/no-data-days" element={<NoDataDaysPage />} />
             {/* Old catalog list; the home page's "Show untracked sets" replaces it. */}
             <Route path="/sets" element={<SetsPage />} />
             <Route path="/sets/:game/:code" element={<SetDetailPage />} />

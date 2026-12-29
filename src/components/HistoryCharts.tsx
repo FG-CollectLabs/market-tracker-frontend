@@ -235,8 +235,8 @@ export function LineChart({ weeks, series, fmt, fmtAt, axisFmt, xLabel, xTitle, 
 
 export interface SupplyWeek {
   week: string;
-  auctions: number;
-  buyNow: number;
+  auctions: number | null; // null: no data that week (no bar)
+  buyNow: number | null;
   listed: number | null;
   tooltip: ReactNode;
 }
@@ -247,7 +247,7 @@ export interface SupplyWeek {
 export function SupplyChart({ weeks }: { weeks: SupplyWeek[] }) {
   const [hover, setHover] = useState<number | null>(null);
   if (weeks.length === 0) return <p className="text-xs text-gray-600 py-6">No Fanatics activity in this window.</p>;
-  const max = countMax(Math.max(1, ...weeks.map((w) => Math.max(w.auctions + w.buyNow, w.listed ?? 0))));
+  const max = countMax(Math.max(1, ...weeks.map((w) => Math.max((w.auctions ?? 0) + (w.buyNow ?? 0), w.listed ?? 0))));
   const labels = labelIndexes(weeks.length);
   const slot = IW / weeks.length;
   const bw = Math.max(3, Math.min(22, slot - 4));
@@ -273,7 +273,7 @@ export function SupplyChart({ weeks }: { weeks: SupplyWeek[] }) {
           )}
         </g>
         {weeks.map((w, i) => {
-          const a = w.auctions, b = w.buyNow;
+          const a = w.auctions ?? 0, b = w.buyNow ?? 0;
           const base = y(0);
           const ha = base - y(a);
           const hb = base - y(a + b);

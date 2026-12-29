@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { settingsDiff } from "../lib/settingsDiff";
-import { fetchSettings, saveSettings, SEALED_KIND_LABEL, type SealedKind, type AnalysisSettings, type Grader, type ServiceTier, type SnipeRules, type CCRules, type GradeProfitRules, type SalesDropRules, type TierRule, type SellFees } from "../lib/api";
+import { fetchSettings, saveSettings, SEALED_KIND_LABEL, type SealedKind, type AnalysisSettings, type Grader, type ServiceTier, type SnipeRules, type CCRules, type GradeProfitRules, type SalesDropRules, type NoDataRules, type TierRule, type SellFees } from "../lib/api";
 import { DEFAULT_GRADE_PROFIT, gradeProfitError } from "../lib/gradeProfit";
 import { sellFees, sellFeesError } from "../lib/sellFees";
 import { DEFAULT_SALES_DROP, salesDropError } from "../lib/salesDrop";
+import { noDataError, noDataRules } from "../lib/noData";
 import { useSession } from "../lib/auth";
 import { Spinner, ErrorMsg } from "../components/Spinner";
 import EbayAccountCard from "../components/EbayAccountCard";
@@ -147,6 +149,9 @@ export default function SettingsPage() {
   const sd: SalesDropRules = { ...DEFAULT_SALES_DROP, ...(s?.sales_drop ?? {}) };
   const setSalesDrop = (patch: Partial<SalesDropRules>) => set({ sales_drop: { ...sd, ...patch } });
 
+  const nd: NoDataRules = noDataRules(s?.no_data);
+  const setNoData = (patch: Partial<NoDataRules>) => set({ no_data: { ...nd, ...patch } });
+
   const gp: GradeProfitRules = { ...DEFAULT_GRADE_PROFIT, ...(s?.grade_profit ?? {}) };
   const setGP = (patch: Partial<GradeProfitRules>) => set({ grade_profit: { ...gp, ...patch } });
   const setRule = (k: "tier_s" | "tier_a" | "tier_b" | "tier_c", patch: Partial<TierRule>) => setGP({ [k]: { ...gp[k], ...patch } });
@@ -157,7 +162,8 @@ export default function SettingsPage() {
   const save = () => {
     if (!s) return;
     const gpErr = (s.grade_profit ? gradeProfitError(s.grade_profit) : null) ?? (s.sell_venues ? sellFeesError(sellFees(s.sell_venues)) : null) ??
-      (s.sales_drop ? salesDropError(s.sales_drop) : null);
+      (s.sales_drop ? salesDropError(s.sales_drop) : null) ??
+      (s.no_data ? noDataError(noDataRules(s.no_data)) : null);
     if (gpErr) {
       setError(gpErr);
       return;
@@ -438,6 +444,34 @@ export default function SettingsPage() {
           <input type="number" min={0} step={1} value={sd.min_weekly_sales} className={`${inputCls} w-20`}
             onChange={(e) => setSalesDrop({ min_weekly_sales: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
           <span className="text-gray-500"> a week</span>
+        </Field>
+      </section>
+
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">No-data days</h2>
+      <p className="text-xs text-gray-500 -mt-2">
+        Days a source had no data are left out of history and sales checks. A daily check marks them; see and set them on <Link to="/no-data-days" className="text-indigo-300 hover:text-indigo-200">No-data days</Link>.
+      </p>
+      <section className="rounded-lg border border-gray-800 bg-gray-900 px-4 py-2 divide-y divide-gray-800">
+        <Field label="Outage: failed runs more than" hint="A source's day counts as an outage when more than this share of its runs that day failed.">
+          <Pct value={nd.failed_run_share} onChange={(v) => setNoData({ failed_run_share: v })} step={5} />
+        </Field>
+        <Field label="False zero: cards reading 0" hint="A source's day counts as a false zero when at least this share of the cards checked read 0 although they had copies recently.">
+          <Pct value={nd.zero_share} onChange={(v) => setNoData({ zero_share: v })} step={5} />
+        </Field>
+        <Field label="Minimum cards checked" hint="A false zero needs at least this many cards checked that day (1 to 100,000).">
+          <input type="number" min={1} max={100000} step={1} value={nd.min_cards} className={`${inputCls} w-20`}
+            onChange={(e) => setNoData({ min_cards: Math.round(Number(e.target.value) || 0) })} />
+          <span className="text-gray-500"> cards</span>
+        </Field>
+        <Field label="Recent copies: last" hint="How far back a card's last non-zero count may be for a 0 to count as false (1 to 60 days).">
+          <input type="number" min={1} max={60} step={1} value={nd.lookback_days} className={`${inputCls} w-16`}
+            onChange={(e) => setNoData({ lookback_days: Math.round(Number(e.target.value) || 0) })} />
+          <span className="text-gray-500"> days</span>
+        </Field>
+        <Field label="Daily check after" hint="The check runs once a day after this hour (UTC, 0 to 23), for the day before.">
+          <input type="number" min={0} max={23} step={1} value={nd.scan_hour_utc} className={`${inputCls} w-16`}
+            onChange={(e) => setNoData({ scan_hour_utc: Math.round(Number(e.target.value) || 0) })} />
+          <span className="text-gray-500">:00 UTC</span>
         </Field>
       </section>
 

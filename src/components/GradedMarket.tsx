@@ -9,6 +9,7 @@ import { AsOf } from "./AsOf";
 import { FRESH_TEXT, ago, freshness, shortDate } from "../lib/freshness";
 import ImportsPanel from "./ImportsPanel";
 import BuyingGuide from "./BuyingGuide";
+import { NO_DATA_TEXT, avgWeeklySold, countText, knownSum, noDataNote } from "../lib/fanaticsWeeks";
 
 // The grades every chart on this tab follows, each with one fixed color.
 // "Raw" pairs PriceCharting's ungraded price with Fanatics' CGC 6-9 sales:
@@ -94,13 +95,6 @@ function GemRates({ pop }: { pop: PopHistoryWeek[] }) {
 
 // ---- live listings ---------------------------------------------------------------
 
-// Average copies sold per week over the last 8 weeks, for the supply check.
-function weeklySold(rows: FanaticsHistoryWeek[], group: string, axis: string[]): number {
-  const recent = new Set(axis.slice(-8));
-  const n = rows.filter((r) => r.group === group && recent.has(r.week_start_date)).reduce((s, r) => s + r.sold, 0);
-  return n / 8;
-}
-
 function LivePanel({ live, rows, axis }: { live: Record<string, LiveGroup>; rows: FanaticsHistoryWeek[]; axis: string[] }) {
   const checked = Object.values(live).map((l) => l.checked_at).filter((v): v is string => !!v).sort().pop() ?? null;
   return (
@@ -125,7 +119,9 @@ function LivePanel({ live, rows, axis }: { live: Record<string, LiveGroup>; rows
           <tbody className="divide-y divide-gray-800 text-gray-300 tabular-nums">
             {GRADES.map((g) => {
               const l = live[g.group];
-              const avg = weeklySold(rows, g.group, axis);
+              // Average copies sold per week over the last 8 weeks (no-data weeks left out).
+              const avgSold = avgWeeklySold(rows, g.group, axis.slice(-8));
+              const avg = avgSold ?? 0;
               const spike = !!l && l.auctions >= 5 && l.auctions >= 2 * Math.max(avg, 1);
               return (
                 <tr key={g.key}>
@@ -150,7 +146,7 @@ function LivePanel({ live, rows, axis }: { live: Record<string, LiveGroup>; rows
                       </span>
                     ) : "—"}
                   </td>
-                  <td className="py-1 pr-3 text-right text-gray-500">{avg > 0 ? avg.toFixed(1) : "—"}</td>
+                  <td className="py-1 pr-3 text-right text-gray-500">{avgSold != null && avgSold > 0 ? avgSold.toFixed(1) : "—"}</td>
                   <td className="py-1">
                     {spike ? (
                       <span
@@ -292,8 +288,8 @@ export default function GradedMarket({ displayKey }: { displayKey: string }) {
     const listed = rows.some((r) => r.listed != null) ? rows.reduce((n, r) => n + (r.listed ?? 0), 0) : null;
     return {
       week: w,
-      auctions: rows.reduce((n, r) => n + r.auctions, 0),
-      buyNow: rows.reduce((n, r) => n + r.buy_now, 0),
+      auctions: knownSum(rows.map((r) => r.auctions)),
+      buyNow: knownSum(rows.map((r) => r.buy_now)),
       listed,
       tooltip: (
         <>
@@ -302,14 +298,17 @@ export default function GradedMarket({ displayKey }: { displayKey: string }) {
           {active.map((s) => {
             const r = s.f[i];
             if (!r) return null;
+            const note = noDataNote(r);
             return (
               <div key={s.g.key} className="flex items-center gap-1.5">
                 <span className="inline-block w-2 h-2 rounded-full" style={{ background: s.g.color }} />
                 <span className="text-gray-400">{s.g.short}</span>
                 <span className="ml-auto pl-3 tabular-nums">
-                  {r.auctions > 0 && <>{r.auctions} auc @ {money(r.auction_median_cents ?? 0)} </>}
-                  {r.buy_now > 0 && <>{r.buy_now} BIN @ {money(r.buy_now_median_cents ?? 0)} </>}
+                  {r.sold == null && <span className="text-gray-500">{NO_DATA_TEXT} </span>}
+                  {(r.auctions ?? 0) > 0 && <>{r.auctions} auc @ {money(r.auction_median_cents ?? 0)} </>}
+                  {(r.buy_now ?? 0) > 0 && <>{r.buy_now} BIN @ {money(r.buy_now_median_cents ?? 0)} </>}
                   {r.listed != null && <span className="text-gray-500">· {r.listed} listed</span>}
+                  {note && <span className="text-gray-500"> · {note}</span>}
                 </span>
               </div>
             );
@@ -320,7 +319,7 @@ export default function GradedMarket({ displayKey }: { displayKey: string }) {
   });
 
   const tableRows = axis
-    .map((w, i) => ({ w, rows: active.map((s) => ({ s, r: s.f[i] })).filter((x) => x.r && (x.r.sold > 0 || x.r.listed != null)) }))
+    .map((w, i) => ({ w, rows: active.map((s) => ({ s, r: s.f[i] })).filter((x) => x.r && ((x.r.sold ?? 0) > 0 || x.r.listed != null || x.r.sold === null)) }))
     .filter((x) => x.rows.length > 0)
     .reverse();
 
@@ -433,19 +432,24 @@ export default function GradedMarket({ displayKey }: { displayKey: string }) {
               </thead>
               <tbody className="divide-y divide-gray-800 text-gray-300 tabular-nums">
                 {tableRows.map(({ w, rows }) =>
-                  rows.map(({ s, r }, k) => (
+                  rows.map(({ s, r }, k) => {
+                    const note = noDataNote(r!);
+                    const sales = (n: number | null, median: number | null) => (n == null ? NO_DATA_TEXT : n > 0 ? `${n} @ ${money(median ?? 0)}` : "—");
+                    return (
                     <tr key={`${w}-${s.g.key}`}>
                       <td className="py-1 pr-3 text-gray-400">{k === 0 ? shortDate(`${w}T12:00:00Z`) : ""}</td>
                       <td className="py-1 pr-3 whitespace-nowrap">
                         <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: s.g.color }} />
                         {s.g.short}
+                        {note && <span className="text-gray-500"> · {note}</span>}
                       </td>
-                      <td className="py-1 pr-3 text-right">{r!.auctions > 0 ? `${r!.auctions} @ ${money(r!.auction_median_cents ?? 0)}` : "—"}</td>
-                      <td className="py-1 pr-3 text-right">{r!.buy_now > 0 ? `${r!.buy_now} @ ${money(r!.buy_now_median_cents ?? 0)}` : "—"}</td>
+                      <td className={`py-1 pr-3 text-right ${r!.auctions == null ? "text-gray-500" : ""}`}>{sales(r!.auctions, r!.auction_median_cents)}</td>
+                      <td className={`py-1 pr-3 text-right ${r!.buy_now == null ? "text-gray-500" : ""}`}>{sales(r!.buy_now, r!.buy_now_median_cents)}</td>
                       <td className="py-1 pr-3 text-right text-gray-500">{r!.min_cents != null ? `${money(r!.min_cents)} – ${money(r!.max_cents ?? 0)}` : "—"}</td>
-                      <td className="py-1 text-right">{r!.listed ?? "—"}</td>
+                      <td className={`py-1 text-right ${r!.listed == null ? "text-gray-500" : ""}`}>{countText(r!.listed)}</td>
                     </tr>
-                  )),
+                    );
+                  }),
                 )}
               </tbody>
             </table>

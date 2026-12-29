@@ -1,4 +1,4 @@
-// R13: every existing route in App.tsx stays. Pins today's route list (56 paths on main 55061a5).
+// R13: every existing route in App.tsx stays. Pins today's route list (56 paths on main 55061a5; 57 with /no-data-days).
 // This passes before the change and must keep passing.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ const routes = [...src.matchAll(/<Route\s[^>]*?path="([^"]*)"/g)].map((m) => m[1
 
 const PINNED = [
   "/", "/auction-timing", "/automation", "/browse/:code", "/cards/:displayKey", "/channels", "/channels/comc",
-  "/data-checks", "/deals", "/deals/seller/:username", "/developer", "/graded", "/mtg", "/pcg",
+  "/data-checks", "/deals", "/deals/seller/:username", "/developer", "/graded", "/mtg", "/no-data-days", "/pcg",
   "/performance/bidding", "/performance/outcomes", "/prep", "/promos", "/rankings", "/rb", "/rb/analytics",
   "/rb/auto-watch", "/rb/champions", "/rb/deals", "/rb/pcg", "/rb/sealed", "/rb/set/:code", "/rb/timing",
   "/rb/watchlist", "/riftbound", "/roadmap", "/sealed", "/sealed/backtest", "/sealed/bigbox",
