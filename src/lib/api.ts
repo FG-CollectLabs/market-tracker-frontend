@@ -650,13 +650,15 @@ export interface PcHistoryWeek {
 }
 
 // One grade group's Fanatics week. Prices are all-in cents; listed is the
-// most copies up for sale at once that week (null = not counted).
+// most copies up for sale at once that week (null = not counted). Sold,
+// auctions, Buy Now and prices are null when all 7 days of the week had no
+// Fanatics sales data (collectibles-hq#154): show "no data", never 0.
 export interface FanaticsHistoryWeek {
   week_start_date: string;
   group: string;
-  sold: number;
-  auctions: number;
-  buy_now: number;
+  sold: number | null;
+  auctions: number | null;
+  buy_now: number | null;
   avg_cents: number | null;
   median_cents: number | null;
   min_cents: number | null;
@@ -664,6 +666,7 @@ export interface FanaticsHistoryWeek {
   listed: number | null;
   auction_median_cents: number | null;
   buy_now_median_cents: number | null;
+  no_data_days?: number; // days of this week with no Fanatics sales data (1-7; absent = 0)
 }
 
 export interface PopHistoryWeek {
@@ -737,6 +740,56 @@ async function adminFetch<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(res.status === 401 ? "Sign in with Google to do this" : `${res.status}: ${msg}`);
   }
   return res.json() as Promise<T>;
+}
+
+// ---- no-data days (admin; collectibles-hq#154) ------------------------------
+
+export type NoDataScope = "supply" | "sales";
+export type NoDataReason = "outage" | "false_zero" | "manual";
+
+// One day of a source: marked no data, or cleared by hand.
+export interface NoDataMark {
+  source: string;
+  scope: NoDataScope;
+  day: string; // YYYY-MM-DD, UTC
+  no_data: boolean; // true = no data, false = cleared by hand
+  reason: NoDataReason | null; // null on a clear
+  origin: "auto" | "manual";
+  note?: string | null;
+  set_by?: string | null;
+  updated_at: string;
+  detail?: unknown; // the check's figures on automatic marks
+}
+
+// available is false until the backend's no-data table is set up.
+export interface NoDataList {
+  marks: NoDataMark[];
+  available: boolean;
+}
+
+export interface NoDataSetBody {
+  source: string;
+  scope: NoDataScope;
+  day: string;
+  no_data: boolean;
+  reason?: NoDataReason; // only on a set
+  note: string;
+}
+
+// Marks and clears of a source in [from, to] (at most 366 days); no scope = both kinds.
+export function fetchNoDataDays(o: { source: string; scope?: NoDataScope; from: string; to: string }): Promise<NoDataList> {
+  const q = new URLSearchParams({ source: o.source, from: o.from, to: o.to });
+  if (o.scope) q.set("scope", o.scope);
+  return adminFetch(`/v1/admin/no-data-days?${q}`);
+}
+
+// Set a day as no data or clear it. A 409 means the table isn't set up yet.
+export function setNoDataDay(body: NoDataSetBody): Promise<NoDataMark> {
+  return adminFetch("/v1/admin/no-data-days", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
 // boardFetch: a buying board. The server may answer with a saved copy built
@@ -1018,6 +1071,7 @@ export interface AnalysisSettings {
   auto_prep?: AutoPrepRules;
   snipe?: SnipeRules;
   collector_crypt?: CCRules;
+  no_data?: NoDataRules; // no-data days: when the daily check marks a source day (collectibles-hq#154)
   sales_drop?: SalesDropRules; // weekly sales alert on the Developer status page (optional until the backend ships it)
   grade_profit?: GradeProfitRules; // profit per graded copy and suggested tiers (optional until the backend ships it)
   out_of_print_months: number;
@@ -2575,6 +2629,18 @@ export type SnipeSignal = "under_mint" | "deep_discount" | "flip";
 // Weekly sales alert: warn when a source's last full week is more than drop_pct
 // below the median of the baseline_weeks before it (if that median is at least min_weekly_sales).
 export interface SalesDropRules { drop_pct: number; baseline_weeks: number; min_weekly_sales: number }
+
+// No-data days: the daily check marks a source day as an outage (more than
+// failed_run_share of its runs failed) or a false zero (at least zero_share of
+// at least min_cards checked cards read 0 although they had copies within
+// lookback_days). It runs after scan_hour_utc for the day before.
+export interface NoDataRules {
+  failed_run_share: number; // 0-1, exclusive
+  zero_share: number; // above 0, up to 1
+  min_cards: number; // 1-100000
+  lookback_days: number; // 1-60
+  scan_hour_utc: number; // 0-23
+}
 
 export interface SnipeRules { mint_gap: number; discount: number; flip_margin: number }
 
