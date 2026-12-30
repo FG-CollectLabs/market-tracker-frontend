@@ -3,9 +3,9 @@ import {
   AICenteringError, aiSheetURL, bulkApproveAI, controlAICenteringJob, fetchAICenteringJob, fetchAICenteringJobs, fetchAICenteringReview,
   fetchAICenteringStatus, outlinePhotoURL, prepareAICentering, restoreAIRevision, reviewAIRevision, startAICentering,
   type AICenteringFilter, type AICenteringJob, type AICenteringOptions, type AICenteringPrep, type AICenteringReviewItem,
-  type AICenteringStatus, type OutlineScopeKey,
+  type AICenteringStatus, type AICPhotoCheck, type OutlineScopeKey,
 } from "../lib/api";
-import { estimateText, PROGRESS_STATES, progressCounts, reasonText, STATE_LABEL } from "../lib/aiCentering";
+import { estimateText, photoCheckLine, PROGRESS_STATES, progressCounts, reasonText, STATE_LABEL, toggleInclude } from "../lib/aiCentering";
 import { GRADING_URL } from "../lib/gradingApp";
 import { announceOddsRefreshed } from "../lib/useOddsReload";
 
@@ -21,6 +21,7 @@ const DEFAULTS: AICenteringOptions = { skip_confirmed: true, skip_past_max_bid: 
 const SKIPPED: Record<string, string> = {
   no_copy: "not on the pre-grader", confirmed: "already confirmed by a person", past_max_bid: "past max bid", no_outline: "no outline",
   in_live_job: "already in a running job", over_limit: "over the limit",
+  photo_without_both_sides: "without both a front and a back photo", photo_poor: "with poor photos",
 };
 
 function errText(e: unknown): string {
@@ -31,6 +32,7 @@ function errText(e: unknown): string {
       case "ai_limit": return "Today's AI centering budget is used up.";
       case "token_expired": case "token_used": case "token_mismatch": return "The count is out of date: it was counted again, check it and start.";
       case "apply_disabled": return "Apply is off until the benchmark is approved.";
+      case "photo_skipped": return "A copy in this job was skipped for its photos: include it in the box, then start.";
     }
     return e.message;
   }
@@ -139,6 +141,9 @@ export function AICenteringDialog({ listings, summary, onClose, onStarted }: {
         {skipped.length > 0 && <div className="mt-1 text-gray-500">Skipped: {skipped.map(([k, v]) => `${v} ${SKIPPED[k] ?? k}`).join(" · ")}</div>}
         {prep?.paused?.purpose && <div className="mt-1 text-amber-300">AI centering is paused on the pre-grader: it won't start.</div>}
       </div>
+      {prep?.photo_check && photoCheckLine(prep.photo_check) && (
+        <PhotoCheckBox pc={prep.photo_check} include={opts.include ?? []} onToggle={(id) => set("include", toggleInclude(opts.include ?? [], id))} />
+      )}
       {err && <p className="text-xs text-red-300">{err}</p>}
       <div className="flex justify-end gap-2">
         <button onClick={onClose} className="px-3 py-1 rounded border border-gray-700 text-gray-300">Cancel</button>
@@ -147,6 +152,52 @@ export function AICenteringDialog({ listings, summary, onClose, onStarted }: {
           Start{prep ? ` (${prep.counts.sides} sides)` : ""}
         </button>
       </div>
+    </div>
+  );
+}
+
+// ---- the photo check (collectibles-hq#299 R9, R11) ----
+
+const PC_GROUPS: { key: "to_run" | "without_both_sides" | "poor" | "not_checked"; label: string }[] = [
+  { key: "to_run", label: "to run" }, { key: "without_both_sides", label: "without both sides" },
+  { key: "poor", label: "poor photos" }, { key: "not_checked", label: "not checked (they run)" },
+];
+
+// The pre-grader's script (no AI) checked each copy's photos. Each count opens its list; with skipping
+// on, a skipped copy can be included anyway for this job only (the box counts again with a new token).
+function PhotoCheckBox({ pc, include, onToggle }: { pc: AICPhotoCheck; include: number[]; onToggle: (id: number) => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const list = PC_GROUPS.find((g) => g.key === open);
+  return (
+    <div className="rounded border border-gray-800 p-2 text-xs text-gray-300">
+      <div>Photos (checked by script): {photoCheckLine(pc)}</div>
+      <div className="mt-1 flex flex-wrap gap-2">
+        {PC_GROUPS.map((g) => (
+          <button key={g.key} onClick={() => setOpen(open === g.key ? null : g.key)} disabled={pc[g.key].count === 0}
+            className={`underline decoration-dotted disabled:no-underline disabled:opacity-40 ${open === g.key ? "text-violet-200" : "text-violet-300/80"}`}>
+            {pc[g.key].count} {g.label}
+          </button>
+        ))}
+      </div>
+      {list && (
+        <ul className="mt-1 max-h-60 space-y-1 overflow-auto">
+          {pc[list.key].copies.map((c) => {
+            const skippable = pc.skip && (list.key === "poor" || list.key === "without_both_sides");
+            return (
+              <li key={c.copy_id} className="flex flex-wrap items-baseline gap-2">
+                <span className="text-gray-200">{c.title || `copy ${c.copy_id}`}</span>
+                {c.listing_id && <span className="text-gray-500">{c.source}:{c.listing_id}</span>}
+                <span className="text-gray-500">{(c.reasons ?? []).join(" · ")}</span>
+                {skippable && (
+                  <label className="flex items-center gap-1 text-amber-200">
+                    <input type="checkbox" checked={include.includes(c.copy_id)} onChange={() => onToggle(c.copy_id)} />Include anyway
+                  </label>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
