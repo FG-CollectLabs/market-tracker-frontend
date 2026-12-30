@@ -24,13 +24,18 @@ import { keyOf, matchesVerdict, sortByVerdict, VERDICT_FILTERS, type VerdictFilt
 // Auctions soonest first, grouped by the day they end, for a daily review.
 
 const PAGE = 150;
-const BOARD_COLS = ["card", "action", "seller", "ends", "now", "cost", "max_bid", "raw", "exp_low", "timing", "p10_odds", "pregrade", "review", "photo_check", "centering", "psa_ev", "cgc", "pcg", "at_sale", "grade_later", "raw_links", "graded_links"];
+import { defaultSort, isRocSort, loadLimit, rocFilter, saveLimit, sortRows, type Limit, type RocSort } from "../lib/returnOnCash";
+import { loadProfitPrefs, saveProfitPrefs } from "../lib/gradeProfit";
+import type { Route } from "../lib/api";
+import { HiddenLine, LimitSelect, RouteSelect } from "./RocBits";
+
+const BOARD_COLS = ["card", "action", "seller", "ends", "now", "cost", "max_bid", "raw", "exp_low", "timing", "p10_odds", "pregrade", "review", "photo_check", "centering", "psa_ev", "cgc", "pcg", "at_sale", "grade_later", "profit", "return", "roc", "roc30", "raw_links", "graded_links"];
 
 type Ending = "" | "today" | "tomorrow" | "48h" | "week";
 type Watch = "" | "not_watched" | "watched";
 type Win = "" | "near_low" | "before" | "in" | "past" | "well_past" | "past_any";
 type Gradable = "" | "measured" | "above_gem" | "ev_pos" | "review";
-type Sort = "ending" | "best_ev" | "adj_p10" | "vs_low" | "score" | "photo_check";
+type Sort = "ending" | "best_ev" | "adj_p10" | "vs_low" | "score" | "photo_check" | RocSort;
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const DAY = 864e5;
@@ -68,7 +73,13 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
   const [win, setWin] = useState<Win>("");
   const [nearLow, setNearLow] = useState(0.1);
   const [gradable, setGradable] = useState<Gradable>("");
-  const [sort, setSort] = useState<Sort>("ending");
+  const [sort, setSort] = useState<Sort>(() => defaultSort(loadLimit()));
+  const [limit, setLimitState] = useState<Limit>(loadLimit);
+  const setLimit = (l: Limit) => { saveLimit(l); setLimitState(l); setSort(defaultSort(l)); };
+  const [route, setRouteState] = useState<Route>(() => loadProfitPrefs().route);
+  const setRoute = (r: Route) => { saveProfitPrefs({ ...loadProfitPrefs(), route: r }); setRouteState(r); };
+  const [includeThin, setIncludeThin] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const [outlineF, setOutlineF] = useState<OutlineFilterValue>("");
   const [verdictF, setVerdictF] = useState<VerdictFilter>("");
   const [shown, setShown] = useState(PAGE);
@@ -95,7 +106,7 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
 
   // Refreshed rows replace the ones shown (collectibles-hq#76): the board key
   // is the URL fetched, so the server builds them at the same settings.
-  const boardParams = { years: 5, gradeAt: 4.5, feeGrowth: 0.03, valueSource: source || undefined, kind: boardKind };
+  const boardParams = { years: 5, gradeAt: 4.5, feeGrowth: 0.03, valueSource: source || undefined, kind: boardKind, route };
   const board = consignerBoardPath(boardParams);
   const [rowStates, setRowStates] = useState<RowStates>({});
   const merge = useCallback((rows: unknown[]) => {
@@ -117,7 +128,7 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
       .catch((e) => live && setErr(String(e)))
       .finally(() => { window.clearTimeout(slow); if (live) { setLoading(false); settle(oddsReload); } });
     return () => { live = false; window.clearTimeout(slow); };
-  }, [source, oddsReload, scanned, settle, boardKind]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [source, oddsReload, scanned, settle, boardKind, route]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const base = useMemo(() => {
     const until = endsBefore(ending);
@@ -146,15 +157,21 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
   const piKeys = useMemo(() => base.filter((l) => l.grade_odds?.copy_id).map((l) => ({ source: "ebay", listing_id: l.listing_id })), [base]);
   const pi = usePIStatus(piKeys);
   const piOf = (l: HuntListing) => pi.status[keyOf({ listing_id: l.listing_id })];
-  const rows = useMemo(() => {
+  const { rows, hiddenCount } = useMemo(() => {
     const out = base.filter((l) => (show === "all" || showOf(reviewOf(l)) === show) && outlineMatches(l.grade_odds, outlineF)
       && matchesVerdict(piOf(l), verdictF));
-    if (sort === "photo_check") return sortByVerdict(out, piOf);
+    if (sort === "photo_check") return { rows: sortByVerdict(out, piOf), hiddenCount: 0 };
+    if (sort === "roc" || sort === "roc30" || sort === "profit" || sort === "return") {
+      const sorted = sortRows(out, (l) => l.profit, sort);
+      if (!isRocSort(sort) || showAll) return { rows: sorted, hiddenCount: 0 };
+      const f = rocFilter(sorted, (l) => l.profit, includeThin);
+      return { rows: f.shown, hiddenCount: f.hiddenCount };
+    }
     const val = (l: HuntListing) => sort === "best_ev" ? best(l) : sort === "adj_p10" ? (l.adj_ev?.needs_manual_centering ? undefined : l.adj_ev?.p10)
       : sort === "vs_low" ? (l.timing?.copy_vs_low == null ? undefined : -l.timing.copy_vs_low) : l.score;
-    return sort === "ending" ? out : [...out].sort((a, b) => (val(b) ?? -Infinity) - (val(a) ?? -Infinity));
-  }, [base, show, rv, sort, outlineF, verdictF, pi.status]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => setShown(PAGE), [seller, kind, ending, watch, win, nearLow, gradable, sort, show, outlineF, verdictF]);
+    return { rows: sort === "ending" ? out : [...out].sort((a, b) => (val(b) ?? -Infinity) - (val(a) ?? -Infinity)), hiddenCount: 0 };
+  }, [base, show, rv, sort, outlineF, verdictF, pi.status, showAll, includeThin]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setShown(PAGE), [seller, kind, ending, watch, win, nearLow, gradable, sort, show, outlineF, verdictF, showAll, includeThin]);
 
   const sel = "rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-gray-200";
   const cur = rep?.sellers.find((s) => s.username === seller);
@@ -270,8 +287,11 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
                 <option value="ending">Ending soonest</option><option value="best_ev">Best EV (PSA or CGC)</option><option value="adj_p10">PSA 10 odds (adjusted)</option>
                 <option value="vs_low">Cheapest vs expected low</option><option value="score">Hunt score</option>
                 <option value="photo_check">Photo check (Skip first)</option>
+                <option value="profit">Profit per card</option><option value="return">Return</option><option value="roc">Return on cash</option><option value="roc30">Return on cash / 30 days</option>
               </select>
             </label>
+            <LimitSelect value={limit} onChange={setLimit} />
+            <RouteSelect value={route} onChange={setRoute} />
             <label className="flex items-center gap-1.5">Prices
               <select value={source} onChange={(e) => setSource(e.target.value as ValueSource | "")} className={sel}>
                 <option value="ebay">eBay sold</option><option value="comps">Sold comps</option><option value="pricecharting">PriceCharting</option><option value="">Settings default</option>
@@ -327,6 +347,7 @@ export default function ConsignerBoard({ seller, setSeller, kind: boardKind }: {
             </div>
           )}
 
+          {isRocSort(sort) && <HiddenLine hidden={hiddenCount} showAll={showAll} setShowAll={setShowAll} includeThin={includeThin} setIncludeThin={setIncludeThin} />}
           {rows.length === 0 ? <p className="text-sm text-gray-500">Nothing matches right now.</p> : (
             <div className={FROZEN_BOX}>
               <table className="w-full text-xs">

@@ -27,11 +27,11 @@ describe("gradeProfit", () => {
   it("remembers the switches, falling back to cash and single", () => {
     const m = new Map<string, string>();
     const kv = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
-    expect(loadProfitPrefs(kv)).toEqual({ payout: "cash", ship: "single" });
-    saveProfitPrefs({ payout: "fancash", ship: "combined" }, kv);
-    expect(loadProfitPrefs(kv)).toEqual({ payout: "fancash", ship: "combined" });
-    expect(parseProfitPrefs("{bad")).toEqual({ payout: "cash", ship: "single" });
-    expect(parseProfitPrefs('{"payout":"bitcoin"}')).toEqual({ payout: "cash", ship: "single" });
+    expect(loadProfitPrefs(kv)).toEqual({ payout: "cash", ship: "single", route: "direct" });
+    saveProfitPrefs({ payout: "fancash", ship: "combined", route: "direct" }, kv);
+    expect(loadProfitPrefs(kv)).toEqual({ payout: "fancash", ship: "combined", route: "direct" });
+    expect(parseProfitPrefs("{bad")).toEqual({ payout: "cash", ship: "single", route: "direct" });
+    expect(parseProfitPrefs('{"payout":"bitcoin"}')).toEqual({ payout: "cash", ship: "single", route: "direct" });
   });
 
   it("sends the switches to the API in the warm-list order", () => {

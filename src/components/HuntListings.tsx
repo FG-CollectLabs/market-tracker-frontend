@@ -20,7 +20,12 @@ export { CheckCentering } from "./CheckCentering";
 const usd = (c?: number | null) => (c == null ? "–" : `$${(c / 100).toFixed(2)}`);
 const pct = (v?: number | null, digits = 0) => (v == null ? "–" : `${v > 0 ? "+" : ""}${(v * 100).toFixed(digits)}%`);
 const PAGE = 100;
-const HUNT_COLS = ["card", "action", "seller", "type", "now", "cost", "max_bid", "raw", "psa10", "p10_odds", "pregrade", "review", "centering", "psa_ev", "cgc", "pcg", "at_sale", "grade_later", "flip_now", "if_ten", "score", "raw_links", "graded_links"];
+import { defaultSort, isRocSort, loadLimit, rocFilter, saveLimit, sortRows, type Limit, type RocSort } from "../lib/returnOnCash";
+import { loadProfitPrefs, saveProfitPrefs } from "../lib/gradeProfit";
+import type { Route } from "../lib/api";
+import { HiddenLine, LimitSelect, RouteSelect } from "./RocBits";
+
+const HUNT_COLS = ["card", "action", "seller", "type", "now", "cost", "max_bid", "raw", "psa10", "p10_odds", "pregrade", "review", "centering", "psa_ev", "cgc", "pcg", "at_sale", "grade_later", "flip_now", "if_ten", "profit", "return", "roc", "roc30", "score", "raw_links", "graded_links"];
 
 export default function HuntListings({ seller, setSeller }: { seller: string; setSeller: (s: string) => void }) {
   const [source, setSource] = useState<ValueSource | "">("ebay");
@@ -29,7 +34,13 @@ export default function HuntListings({ seller, setSeller }: { seller: string; se
   const [kind, setKind] = useState<"" | "auction" | "buy_now">("");
   const [beatOnly, setBeatOnly] = useState(true);
   const [hideSlow, setHideSlow] = useState(false);
-  const [sort, setSort] = useState<"score" | "adj_ev" | "cgc_ev" | "best_ev" | "grade_later">("score");
+  const [sort, setSort] = useState<"score" | "adj_ev" | "cgc_ev" | "best_ev" | "grade_later" | RocSort>(() => defaultSort(loadLimit()));
+  const [limit, setLimitState] = useState<Limit>(loadLimit);
+  const setLimit = (l: Limit) => { saveLimit(l); setLimitState(l); setSort(defaultSort(l)); };
+  const [route, setRouteState] = useState<Route>(() => loadProfitPrefs().route);
+  const setRoute = (r: Route) => { saveProfitPrefs({ ...loadProfitPrefs(), route: r }); setRouteState(r); };
+  const [includeThin, setIncludeThin] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const [shown, setShown] = useState(PAGE);
   const [show, setShow] = useState<Show>("open");
   const [rv, setRv] = useState<Record<string, HitReview | undefined>>({});
@@ -46,29 +57,35 @@ export default function HuntListings({ seller, setSeller }: { seller: string; se
     let live = true;
     setLoading(true);
     setErr(null);
-    fetchWatchHunt({ years, gradeAt: Math.max(0, years - gradeEarly), feeGrowth: 0.03, valueSource: source || undefined })
+    fetchWatchHunt({ years, gradeAt: Math.max(0, years - gradeEarly), feeGrowth: 0.03, valueSource: source || undefined, route })
       .then((r) => live && setRep(r))
       .catch((e) => live && setErr(String(e)))
       .finally(() => { if (live) { setLoading(false); settle(oddsReload); } });
     return () => { live = false; };
-  }, [source, years, gradeEarly, oddsReload, settle]);
+  }, [source, years, gradeEarly, oddsReload, settle, route]);
 
   const base = useMemo(() => (rep?.listings ?? []).filter((l) =>
     (!seller || l.seller === seller) && (!kind || l.kind === kind) && (!beatOnly || l.beats_benchmark) && (!hideSlow || !l.slow)),
   [rep, seller, kind, beatOnly, hideSlow]);
   const counts = useMemo(() => countShows(base, reviewOf), [base, rv]); // eslint-disable-line react-hooks/exhaustive-deps
   const [outlineF, setOutlineF] = useState<OutlineFilterValue>("");
-  const rows = useMemo(() => {
+  const { rows, hiddenCount } = useMemo(() => {
     const out = base.filter((l) => (show === "all" || showOf(reviewOf(l)) === show) && outlineMatches(l.grade_odds, outlineF));
+    if (sort === "roc" || sort === "roc30" || sort === "profit" || sort === "return") {
+      const sorted = sortRows(out, (l) => l.profit, sort);
+      if (!isRocSort(sort) || showAll) return { rows: sorted, hiddenCount: 0 };
+      const f = rocFilter(sorted, (l) => l.profit, includeThin);
+      return { rows: f.shown, hiddenCount: f.hiddenCount };
+    }
     const best = (l: HuntListing) => {
       const a = l.adj_ev?.ev_cents, c = l.adj_ev?.cgc?.ev_cents;
       return a == null ? c : c == null ? a : Math.max(a, c);
     };
     const val = (l: HuntListing) => sort === "adj_ev" ? l.adj_ev?.ev_cents : sort === "cgc_ev" ? l.adj_ev?.cgc?.ev_cents
       : sort === "best_ev" ? best(l) : sort === "grade_later" ? l.grade_later?.yearly : l.score;
-    return sort === "score" ? out : [...out].sort((a, b) => (val(b) ?? -Infinity) - (val(a) ?? -Infinity));
-  }, [base, show, rv, sort, outlineF]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => setShown(PAGE), [seller, kind, beatOnly, hideSlow, show, outlineF]);
+    return { rows: sort === "score" ? out : [...out].sort((a, b) => (val(b) ?? -Infinity) - (val(a) ?? -Infinity)), hiddenCount: 0 };
+  }, [base, show, rv, sort, outlineF, showAll, includeThin]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setShown(PAGE), [seller, kind, beatOnly, hideSlow, show, outlineF, sort, showAll, includeThin]);
 
   const sel = "rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-gray-200";
   const cur = rep?.sellers.find((s) => s.username === seller);
@@ -135,8 +152,11 @@ export default function HuntListings({ seller, setSeller }: { seller: string; se
             <label className="flex items-center gap-1.5">Sort
               <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} className={sel}>
                 <option value="score">Hunt score</option><option value="best_ev">Best EV (PSA or CGC)</option><option value="adj_ev">PSA EV (adjusted)</option><option value="cgc_ev">CGC EV (adjusted)</option><option value="grade_later">Grade later, yearly</option>
+                <option value="profit">Profit per card</option><option value="return">Return</option><option value="roc">Return on cash</option><option value="roc30">Return on cash / 30 days</option>
               </select>
             </label>
+            <LimitSelect value={limit} onChange={setLimit} />
+            <RouteSelect value={route} onChange={setRoute} />
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={beatOnly} onChange={(e) => setBeatOnly(e.target.checked)} /> Beats the S&amp;P ({pct(rep.params.benchmark)}/yr) only</label>
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={hideSlow} onChange={(e) => setHideSlow(e.target.checked)} /> Hide slow sellers</label>
             <ShowFilter show={show} setShow={setShow} counts={counts} />
@@ -147,6 +167,7 @@ export default function HuntListings({ seller, setSeller }: { seller: string; se
             <OutlineScope label="Hunt list" listings={rows.filter((l) => l.grade_odds).map((l) => ({ source: "ebay", listing_id: l.listing_id }))} />
           </div>
 
+          {isRocSort(sort) && <HiddenLine hidden={hiddenCount} showAll={showAll} setShowAll={setShowAll} includeThin={includeThin} setIncludeThin={setIncludeThin} />}
           {rows.length === 0 ? <p className="text-sm text-gray-500">Nothing matches right now.</p> : (
             <div className={FROZEN_BOX}>
               <table className="w-full text-xs">

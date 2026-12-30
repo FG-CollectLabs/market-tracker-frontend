@@ -2,12 +2,12 @@
 // keeps in the browser, ordering, the combined-order split and the text the
 // watchlist and set pages show. Suggestions never change Phil's own tier.
 
-import type { GradeProfit, GradeProfitRules, Payout, ProfitCard, ShipMode } from "./api";
+import type { GradeProfit, GradeProfitRules, Payout, ProfitCard, Route, ShipMode } from "./api";
 
-export interface ProfitPrefs { payout: Payout; ship: ShipMode }
+export interface ProfitPrefs { payout: Payout; ship: ShipMode; route: Route }
 
 const KEY = "fg:grade-profit-v1";
-export const DEFAULT_PROFIT_PREFS: ProfitPrefs = { payout: "cash", ship: "single" };
+export const DEFAULT_PROFIT_PREFS: ProfitPrefs = { payout: "cash", ship: "single", route: "direct" };
 
 interface KV { getItem(k: string): string | null; setItem(k: string, v: string): void }
 const store = (): KV | null => (typeof localStorage === "undefined" ? null : localStorage);
@@ -18,6 +18,7 @@ export function parseProfitPrefs(raw: string | null): ProfitPrefs {
     return {
       payout: v.payout === "fancash" ? "fancash" : "cash",
       ship: v.ship === "combined" ? "combined" : "single",
+      route: v.route === "fanatics" ? "fanatics" : "direct",
     };
   } catch {
     return { ...DEFAULT_PROFIT_PREFS };
@@ -108,6 +109,10 @@ export const DEFAULT_GRADE_PROFIT: GradeProfitRules = {
   tier_c: { min_profit_cents: 0, min_return: 0, min_chance: 0 },
   cash_graded_avenue: "fanatics_buy_now", cash_raw_avenue: "ebay_self",
   fancash_graded_avenue: "fanatics_fancash", fancash_raw_avenue: "ebay_self",
+  selling_days: 14,
+  billed_when: { psa_direct: "graded", psa_fanatics: "graded", cgc_direct: "sent", cgc_fanatics: "graded" },
+  roc_min_profit_cents: 1000, thin_sales_under: 10,
+  tier_s_cash: { on: false, min_profit_cents: 2500, min_return_on_cash: 3, min_chance: 0.5, min_graded: 75, need_stress: true },
 };
 
 // Settings' checks, as the backend validates them (null: fine).
@@ -120,5 +125,12 @@ export function gradeProfitError(g: GradeProfitRules): string | null {
   for (const r of [g.tier_s, g.tier_a, g.tier_b, g.tier_c]) {
     if (r.min_profit_cents < 0 || r.min_chance < 0 || r.min_chance > 1 || (r.min_graded ?? 0) < 0) return "A tier rule is out of range";
   }
+  if (g.selling_days != null && (g.selling_days < 0 || g.selling_days > 90)) return "Selling days must be 0 to 90";
+  if (g.billed_when && Object.values(g.billed_when).some((v) => v !== "sent" && v !== "graded")) return "Each fee is billed when sent or when graded";
+  if (g.roc_min_profit_cents != null && (g.roc_min_profit_cents < 0 || g.roc_min_profit_cents > 1000000)) return "Return-on-cash minimum profit must be $0 to $10,000";
+  if (g.thin_sales_under != null && (g.thin_sales_under < 0 || g.thin_sales_under > 1000)) return "Thin-data sales must be 0 to 1000";
+  const c = g.tier_s_cash;
+  if (c && (c.min_profit_cents < 0 || c.min_return_on_cash < 0 || c.min_return_on_cash > 100 || c.min_chance < 0 || c.min_chance > 1 || c.min_graded < 0))
+    return "An S: works my cash number is out of range";
   return null;
 }

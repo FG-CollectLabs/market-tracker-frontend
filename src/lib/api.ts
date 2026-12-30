@@ -3818,6 +3818,7 @@ export interface HuntListing {
   timing?: CopyTiming;
   item_number?: string; // eBay item number (Gixen, eBay search)
   suggested_bid?: BidSuggestion;
+  profit?: GraderProfit; // PSA profit per graded copy at this copy's cost (#305)
 }
 
 // Suggested max bid: wins most of this consigner's auctions without paying
@@ -3888,22 +3889,24 @@ export function putTrustedSeller(body: { username: string; trusted?: boolean; gr
   return adminFetch(`/v1/admin/trusted-sellers`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
-export function fetchWatchHunt(o: { seller?: string; years: number; gradeAt: number; feeGrowth: number; valueSource?: ValueSource }): Promise<HuntListingsReport> {
+export function fetchWatchHunt(o: { seller?: string; years: number; gradeAt: number; feeGrowth: number; valueSource?: ValueSource; route?: Route }): Promise<HuntListingsReport> {
   const q = new URLSearchParams({ years: String(o.years), grade_at: String(o.gradeAt), fee_growth: String(o.feeGrowth), include_passed: "1" });
   if (o.seller) q.set("seller", o.seller);
   if (o.valueSource) q.set("value_source", o.valueSource);
+  if (o.route === "fanatics") q.set("route", o.route); // after the warm URL's params
   return boardFetch(`/v1/admin/watchlist/hunt?${q}`);
 }
 
 // Consigner board: every raw copy the tracked consigners have listed of a
 // tracked or watched card (hunt list or not), auctions soonest first.
-type ConsignerBoardParams = { years: number; gradeAt: number; feeGrowth: number; valueSource?: ValueSource; kind?: "trusted" };
+type ConsignerBoardParams = { years: number; gradeAt: number; feeGrowth: number; valueSource?: ValueSource; kind?: "trusted"; route?: Route };
 
 // consignerBoardPath: the board's URL, also the key its refreshed rows are built for.
 export function consignerBoardPath(o: ConsignerBoardParams): string {
   const q = new URLSearchParams({ years: String(o.years), grade_at: String(o.gradeAt), fee_growth: String(o.feeGrowth) });
   if (o.valueSource) q.set("value_source", o.valueSource);
   if (o.kind) q.set("kind", o.kind); // last: the server keeps this URL warm
+  if (o.route === "fanatics") q.set("route", o.route); // only off the default route
   return `/v1/admin/watchlist/board?${q}`;
 }
 
@@ -6176,7 +6179,54 @@ export interface GradeProfitRules {
   cash_raw_avenue: string;
   fancash_graded_avenue: string;
   fancash_raw_avenue: string;
+  // Return on cash (#305); optional until the backend ships them.
+  selling_days?: number; // from graded to paid, 0 to 90
+  billed_when?: BilledWhen;
+  roc_min_profit_cents?: number; // the return-on-cash sort keeps cards at or above this profit
+  thin_sales_under?: number; // fewer 10 sales in 90 days: thin data
+  tier_s_cash?: SCashRule;
 }
+
+export type Billed = "sent" | "graded";
+export interface BilledWhen { psa_direct: Billed; psa_fanatics: Billed; cgc_direct: Billed; cgc_fanatics: Billed }
+
+// "S: works my cash" (ships off: previews only).
+export interface SCashRule {
+  on: boolean;
+  min_profit_cents: number;
+  min_return_on_cash: number;
+  min_chance: number;
+  min_graded: number;
+  need_stress: boolean;
+}
+
+export interface GainRow {
+  outcome: "pristine" | "10" | "9" | "lower" | "expected" | string;
+  chance?: number;
+  sale_cents?: number; // after drift, before the selling fee
+  net_cents?: number; // after the selling fee
+  gain_cents?: number; // net − (card cash + fee)
+  gain_pct?: number; // gain ÷ card cash
+}
+
+export interface GainTable {
+  rows: GainRow[];
+  capital_cents?: number; // money tied up
+  profit_cents?: number;
+}
+
+export interface OverLimit {
+  note: string;
+  value_cents: number;
+  cap_cents: number;
+  next_tier?: string;
+  next_fee_cents?: number;
+  next_days?: number;
+  profit_cents?: number;
+  return_on_cash?: number;
+}
+
+export type RocExcluded = "profit" | "stress" | "thin" | "missing";
 
 export interface GraderProfit {
   grader: "psa" | "cgc" | string;
@@ -6206,6 +6256,18 @@ export interface GraderProfit {
   stress_profit_cents?: number;
   miss_result_cents?: number;
   pay_up_to_cents?: number;
+  card_cash_cents?: number;
+  fee_cents?: number;
+  fee_billed?: Billed;
+  fee_days?: number;
+  selling_days?: number;
+  avg_cash_cents?: number;
+  return_on_cash?: number;
+  return_on_cash_30d?: number;
+  gains?: GainTable;
+  thin_data?: string[];
+  roc_excluded?: RocExcluded[];
+  over_limit?: OverLimit;
 }
 
 export interface ProfitShip {
@@ -6230,6 +6292,9 @@ export interface GradeProfit {
   graded_copies: number;
   combined_only?: boolean;
   big_ticket?: { miss_cost_cents?: number; a_cards?: number };
+  s_rule?: "big_profit" | "works_cash";
+  thin_data?: boolean;
+  s_cash_preview?: { from: string; to: string };
 }
 
 export interface ProfitCard {
@@ -6252,6 +6317,7 @@ export interface CombinedOrder {
 export interface ProfitBoard {
   payout: Payout;
   ship_mode: ShipMode;
+  route?: Route;
   set?: string;
   cards: ProfitCard[];
   combined_orders: CombinedOrder[];
@@ -6262,14 +6328,29 @@ export interface ProfitBoard {
 
 export type Payout = "cash" | "fancash";
 export type ShipMode = "single" | "combined";
+export type Route = "direct" | "fanatics"; // graded direct or via Fanatics: when the fee is billed
 
-// The watchlist's URLs match the backend's warm list (payout, then ship).
-export function gradeProfitPath(payout: Payout, ship: ShipMode, set?: string): string {
+// The watchlist's URLs match the backend's warm list (payout, then ship);
+// route=fanatics goes last, only when it isn't direct.
+export function gradeProfitPath(payout: Payout, ship: ShipMode, set?: string, route?: Route): string {
   const q = new URLSearchParams({ payout, ship });
   if (set) q.set("set", set);
+  if (route === "fanatics") q.set("route", route);
   return `/v1/admin/grade-profit?${q}`;
 }
 
-export function fetchGradeProfit(payout: Payout, ship: ShipMode, set?: string): Promise<ProfitBoard> {
-  return boardFetch(gradeProfitPath(payout, ship, set));
+export function fetchGradeProfit(payout: Payout, ship: ShipMode, set?: string, route?: Route): Promise<ProfitBoard> {
+  return boardFetch(gradeProfitPath(payout, ship, set, route));
+}
+
+// Before/after #305 for the first n cards by profit, as a markdown table.
+export interface ProfitCompare {
+  rows: { card: string; tier_change?: string }[];
+  markdown: string;
+}
+
+export function fetchGradeProfitCompare(n = 20, set?: string): Promise<ProfitCompare> {
+  const q = new URLSearchParams({ n: String(n) });
+  if (set) q.set("set", set);
+  return adminFetch(`/v1/admin/grade-profit/compare?${q}`);
 }
