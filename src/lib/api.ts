@@ -5870,6 +5870,34 @@ export interface AICenteringOptions {
   result_mode: AICenteringResultMode; precision: AICenteringPrecision;
   /** collectibles-hq#299: copies the photo check would skip that the person includes anyway (this job only) */
   include?: number[];
+  /** collectibles-hq#300: this run's token budget (standard tokens per stretch; 0 = off) */
+  token_budget_run?: number | null;
+  /** collectibles-hq#300: the 20-copy trial (only while there are no token figures) */
+  trial?: boolean;
+}
+// collectibles-hq#300: AI centering's token budgets (standard tokens weighed by model, and the plain total)
+export interface AICTokenPair { standard: number; plain: number }
+export interface AICSubscription { five_hour_pct?: number | null; seven_day_pct?: number | null; at?: string; stop_5h_pct?: number; stop_7d_pct?: number }
+export interface AICTokenEstimate {
+  sampled: number; avg_per_copy: AICTokenPair & { usd?: number }; avg_cheapest_quarter: AICTokenPair;
+  fit?: number | null; fit_up_to?: number | null;
+}
+export interface AICTokensPrep {
+  decides?: boolean; trial?: boolean; run_budget?: number; day_budget?: number; day_used?: AICTokenPair;
+  day_left?: number | null; remaining?: number | null; safety_cap?: number;
+  estimate?: AICTokenEstimate | null; trial_offer?: { offered: boolean; copies: number }; subscription?: AICSubscription | null;
+}
+export interface AICBudgetUse { budget: number; used: AICTokenPair; left?: number | null }
+export interface AICModelUse { model: string; jobs: number; standard: number; plain: number; usd?: number }
+export interface AICTokenSummary {
+  sides: number; copies: number; per_side?: AICTokenPair | null; per_copy?: AICTokenPair | null;
+  total?: AICTokenPair & { usd?: number }; by_model?: AICModelUse[]; escalated_sides?: number;
+  no_figures_jobs?: number; no_figures_sides?: number; approved?: number; per_approved?: AICTokenPair | null;
+}
+export interface AICJobTokens {
+  trial?: boolean; stretch_started_at?: string; run?: AICBudgetUse; day?: AICBudgetUse;
+  safety_cap?: { cap: number; used_today: number }; stopping?: string; subscription?: AICSubscription | null;
+  summary?: AICTokenSummary;
 }
 // collectibles-hq#299: the pre-grader's photo check (a script, no AI) in prepare's answer
 export interface AICPhotoCheckEntry {
@@ -5895,12 +5923,14 @@ export interface AICenteringPrep {
   paused?: { purpose: boolean; automatic: boolean };
   apply_enabled?: boolean; token?: string; expires_at?: string;
   photo_check?: AICPhotoCheck;
+  tokens?: AICTokensPrep;
 }
 export interface AICenteringJob {
   id: number; purpose: string; state: "running" | "paused" | "done" | "cancelled"; paused_reason?: string | null;
   options: Record<string, unknown>; started_by: string; started_at: string; finished_at?: string | null;
   counts: Partial<Record<AICenteringState, number>>; total: number; calls: number; cost_usd: number;
   automatic_paused?: boolean; purpose_paused?: boolean;
+  tokens?: AICJobTokens;
 }
 export interface AICenteringStatus {
   purpose_mode: "run" | "paused" | string; automatic_paused: boolean; apply_enabled: boolean;
