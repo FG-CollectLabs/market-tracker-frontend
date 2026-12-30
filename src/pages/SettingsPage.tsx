@@ -11,6 +11,7 @@ import { Spinner, ErrorMsg } from "../components/Spinner";
 import EbayAccountCard from "../components/EbayAccountCard";
 import PhotoInspectionSettings from "../components/PhotoInspectionSettings";
 import { clampPSAPop, type PSAPopRules } from "../lib/psaPop";
+import { returnShipError, withReturnShip } from "../lib/returnShip";
 
 const inputCls = "bg-gray-950 border border-gray-700 rounded px-1.5 py-0.5 text-gray-200 font-mono text-right";
 
@@ -51,9 +52,14 @@ function GraderCard({ id, g, onChange }: { id: string; g: Grader; onChange: (g: 
     <section className="rounded-lg border border-gray-800 bg-gray-900 p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-sm font-semibold text-gray-100">{g.name || id.toUpperCase()}</h2>
-        <label className="flex items-center gap-2 text-xs text-gray-400" title="Shipping there and back, insurance and supplies, per card">
-          Shipping & logistics per card <Money cents={g.ship_cents} onChange={(c) => onChange({ ...g, ship_cents: c })} />
-        </label>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-xs text-gray-400" title="Shipping there and back, insurance and supplies, per card">
+            Shipping & logistics per card <Money cents={g.ship_cents} onChange={(c) => onChange({ ...g, ship_cents: c })} />
+          </label>
+          <label className="flex items-center gap-2 text-xs text-gray-400" title="The part of shipping that is the trip back. The submission planner takes it off when PSA slabs stay in the PSA vault. Blank or $0 = not set; can't be more than the shipping.">
+            Return part of shipping <Money cents={g.return_ship_cents ?? 0} onChange={(c) => onChange(withReturnShip(g, c))} />
+          </label>
+        </div>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
@@ -163,7 +169,8 @@ export default function SettingsPage() {
     if (!s) return;
     const gpErr = (s.grade_profit ? gradeProfitError(s.grade_profit) : null) ?? (s.sell_venues ? sellFeesError(sellFees(s.sell_venues)) : null) ??
       (s.sales_drop ? salesDropError(s.sales_drop) : null) ??
-      (s.no_data ? noDataError(noDataRules(s.no_data)) : null);
+      (s.no_data ? noDataError(noDataRules(s.no_data)) : null) ??
+      returnShipError(s.graders);
     if (gpErr) {
       setError(gpErr);
       return;
