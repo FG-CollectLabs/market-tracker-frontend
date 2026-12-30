@@ -5,7 +5,10 @@ import {
   type AICenteringFilter, type AICenteringJob, type AICenteringOptions, type AICenteringPrep, type AICenteringReviewItem,
   type AICenteringStatus, type AICPhotoCheck, type OutlineScopeKey,
 } from "../lib/api";
-import { estimateText, photoCheckLine, PROGRESS_STATES, progressCounts, reasonText, STATE_LABEL, toggleInclude } from "../lib/aiCentering";
+import {
+  estimateText, fmtTokens, pausedReasonText, photoCheckLine, PROGRESS_STATES, progressCounts, reasonText, STATE_LABEL, subscriptionText,
+  summaryLines, toggleInclude, tokenEstimateText, usedLeftText,
+} from "../lib/aiCentering";
 import { GRADING_URL } from "../lib/gradingApp";
 import { announceOddsRefreshed } from "../lib/useOddsReload";
 
@@ -33,6 +36,9 @@ function errText(e: unknown): string {
       case "token_expired": case "token_used": case "token_mismatch": return "The count is out of date: it was counted again, check it and start.";
       case "apply_disabled": return "Apply is off until the benchmark is approved.";
       case "photo_skipped": return "A copy in this job was skipped for its photos: include it in the box, then start.";
+      case "day_budget_used": return e.message || "Today's AI centering token budget is used up: it starts again at midnight UTC.";
+      case "subscription_limit": return e.message || "The AI subscription is at its limit: try again later.";
+      case "trial_not_needed": return "There are token figures already: set a token budget instead of a trial.";
     }
     return e.message;
   }
@@ -115,6 +121,7 @@ export function AICenteringDialog({ listings, summary, onClose, onStarted }: {
     }
   };
   const skipped = Object.entries(prep?.counts.skipped ?? {}).filter(([, v]) => v > 0);
+  const tk = prep?.tokens; // collectibles-hq#300 (absent from an older pre-grader)
   return (
     <div className="mx-auto max-w-xl rounded border border-gray-800 bg-gray-900 p-4 space-y-3">
       <h2 className="text-base text-gray-100">AI centering</h2>
@@ -135,9 +142,30 @@ export function AICenteringDialog({ listings, summary, onClose, onStarted }: {
           <label className="flex items-center gap-1"><input type="radio" checked={opts.precision === "first_pass"} onChange={() => set("precision", "first_pass")} />First pass</label>
           <label className="flex items-center gap-1"><input type="radio" checked={opts.precision === "precise"} onChange={() => set("precision", "precise")} />Precise</label>
         </div>
+        {tk && !opts.trial && (
+          <label className="flex items-center gap-2" title="Standard tokens (1 = one Haiku input token) this run may use before it pauses; sides already started finish. 0 = off. Default: Settings › AI centering on the pre-grader.">
+            Run budget
+            <input type="number" min={0} step={10000} value={opts.token_budget_run ?? tk.run_budget ?? 0}
+              onChange={(e) => set("token_budget_run", e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value))))}
+              className="w-32 rounded border border-gray-700 bg-gray-950 px-1 py-0.5" />standard tokens (0 = off)
+          </label>
+        )}
       </div>
-      <div className={`rounded border p-2 text-xs ${prep?.would_exceed ? "border-amber-800 text-amber-200" : "border-gray-800 text-gray-300"}`}>
-        {prep ? estimateText(prep) : err ? "" : "Counting…"}
+      {tk && (
+        <div className="rounded border border-gray-800 p-2 text-xs text-gray-300 space-y-1">
+          <div>{opts.trial ? `Trial: at most ${tk.trial_offer?.copies ?? 20} copies; it ignores the token budgets (the safety stop and the subscription stop still apply).` : tokenEstimateText(tk, prep?.counts.copies ?? 0)}</div>
+          {!opts.trial && tk.trial_offer?.offered && (
+            <button onClick={() => set("trial", true)} className="px-2 py-0.5 rounded border border-violet-800 text-violet-200">Run a {tk.trial_offer.copies}-copy trial</button>
+          )}
+          {opts.trial && <button onClick={() => set("trial", false)} className="text-violet-300/80 underline decoration-dotted">Back to a normal run</button>}
+          <div className="text-gray-500">
+            Today: {tk.day_budget ? `${fmtTokens(tk.day_used)} of ${(tk.day_budget).toLocaleString("en-US")} standard` : `${fmtTokens(tk.day_used)} · no day budget`}
+            {" · "}safety stop {tk.safety_cap ?? "?"} AI calls a day · {subscriptionText(tk.subscription)}
+          </div>
+        </div>
+      )}
+      <div className={`rounded border p-2 text-xs ${prep?.would_exceed && !tk?.decides ? "border-amber-800 text-amber-200" : "border-gray-800 text-gray-300"}`}>
+        {prep ? estimateText(tk?.decides ? { ...prep, would_exceed: false } : prep) : err ? "" : "Counting…"}
         {skipped.length > 0 && <div className="mt-1 text-gray-500">Skipped: {skipped.map(([k, v]) => `${v} ${SKIPPED[k] ?? k}`).join(" · ")}</div>}
         {prep?.paused?.purpose && <div className="mt-1 text-amber-300">AI centering is paused on the pre-grader: it won't start.</div>}
       </div>
@@ -218,7 +246,7 @@ export function AICenteringProgress({ jobId, onClose, onReview }: { jobId: numbe
   return (
     <div className="mx-auto max-w-xl rounded border border-gray-800 bg-gray-900 p-4 space-y-3">
       <div className="flex items-center justify-between">
-        <h2 className="text-base text-gray-100">AI centering job {jobId}{job ? ` · ${job.state}${job.paused_reason ? ` (${job.paused_reason})` : ""}` : ""}</h2>
+        <h2 className="text-base text-gray-100">AI centering job {jobId}{job ? ` · ${job.state}${job.paused_reason ? ` (${pausedReasonText(job.paused_reason)})` : ""}` : ""}</h2>
         <button onClick={onClose} className="text-gray-400 hover:text-gray-200">Close</button>
       </div>
       {c && job && (
@@ -226,10 +254,14 @@ export function AICenteringProgress({ jobId, onClose, onReview }: { jobId: numbe
           <div className="grid grid-cols-3 gap-1 text-xs tabular-nums">
             {PROGRESS_STATES.map((s) => <div key={s} className="rounded bg-gray-950 px-2 py-1"><span className="text-gray-500">{STATE_LABEL[s]}</span> {c[s]}</div>)}
           </div>
-          <p className="text-xs text-gray-400">{job.total} sides · {job.calls} AI calls · ${job.cost_usd.toFixed(2)} so far · started by {job.started_by}</p>
+          <p className="text-xs text-gray-400">{job.total} sides · {job.calls} AI calls · ${job.cost_usd.toFixed(2)} API-equivalent so far · started by {job.started_by}</p>
+          {job.tokens && <JobTokens t={job.tokens} />}
           <div className="flex flex-wrap gap-2 text-xs">
             {job.state === "running" && <button onClick={() => act("pause")} className="px-2 py-1 rounded border border-gray-700">Pause</button>}
-            {job.state === "paused" && <button onClick={() => act("resume")} className="px-2 py-1 rounded border border-gray-700">Resume</button>}
+            {job.state === "paused" && (
+              <button onClick={() => act("resume")} className="px-2 py-1 rounded border border-violet-700 text-violet-100"
+                title="Starts a new stretch with the full run budget; refused while today's budget is used up or the subscription is at its limit">Continue</button>
+            )}
             {(job.state === "running" || job.state === "paused") && <button onClick={() => act("cancel")} className="px-2 py-1 rounded border border-red-900 text-red-200">Cancel</button>}
             <button onClick={() => onReview("unreviewed")} className="px-2 py-1 rounded border border-violet-800 text-violet-200">Review ({c.proposed + c.applied + c.borderline})</button>
             <button onClick={() => onReview("needs_me")} className="px-2 py-1 rounded border border-amber-800 text-amber-200">Needs me ({c.needs_me})</button>
@@ -238,6 +270,22 @@ export function AICenteringProgress({ jobId, onClose, onReview }: { jobId: numbe
         </>
       )}
       {err && <p className="text-xs text-red-300">{err}</p>}
+    </div>
+  );
+}
+
+// ---- tokens (collectibles-hq#300 R4, R6, R7, R12) ----
+
+function JobTokens({ t }: { t: NonNullable<AICenteringJob["tokens"]> }) {
+  return (
+    <div className="rounded border border-gray-800 p-2 text-xs text-gray-300 space-y-0.5">
+      <div>Run{t.trial ? " (trial: budgets off)" : ""}: {usedLeftText(t.run)}</div>
+      <div>Today: {usedLeftText(t.day)}</div>
+      <div className="text-gray-500">
+        Safety stop: {t.safety_cap ? `${t.safety_cap.used_today} of ${t.safety_cap.cap} AI calls today` : "?"} · {subscriptionText(t.subscription)}
+      </div>
+      {t.stopping && <div className="text-amber-300">Stopping: {pausedReasonText(t.stopping)}; sides already started are finishing.</div>}
+      {summaryLines(t.summary).map((l) => <div key={l} className="text-gray-400">{l}</div>)}
     </div>
   );
 }

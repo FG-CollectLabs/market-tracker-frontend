@@ -1,4 +1,4 @@
-import type { AICPhotoCheck, AICenteringPrep, AICenteringState, AISideState, GradeOdds, OutlineScopeKey } from "./api";
+import type { AICBudgetUse, AICSubscription, AICTokenPair, AICTokenSummary, AICTokensPrep, AICPhotoCheck, AICenteringPrep, AICenteringState, AISideState, GradeOdds, OutlineScopeKey } from "./api";
 
 // AI centering (collectibles-hq#46): the pure parts of the board's dialog,
 // progress and review, kept out of the components so they can be tested.
@@ -85,4 +85,77 @@ export function toggleInclude(include: number[], id: number): number[] {
   if (set.has(id)) set.delete(id);
   else set.add(id);
   return [...set].sort((a, b) => a - b);
+}
+
+// ---- tokens (collectibles-hq#300) ----
+
+const n0 = (n: number | null | undefined) => Math.round(n ?? 0).toLocaleString("en-US");
+
+// fmtTokens: both figures everywhere (R4): weighted standard tokens and the plain total.
+export function fmtTokens(p?: AICTokenPair | null): string {
+  return `${n0(p?.standard)} standard · ${n0(p?.plain)} total`;
+}
+
+// usdText: every dollar figure is API-equivalent (the jobs run on subscriptions, R3).
+export function usdText(usd?: number | null): string {
+  const v = usd ?? 0;
+  return `$${v > 0 && v < 0.01 ? v.toFixed(4) : v.toFixed(2)} API-equivalent`;
+}
+
+// tokenEstimateText: how many copies fit in what's left (R10), or the trial offer (R11).
+export function tokenEstimateText(t: AICTokensPrep | null | undefined, copies: number): string {
+  const e = t?.estimate;
+  if (!e) {
+    const n = t?.trial_offer?.copies ?? 20;
+    return `No figures yet: run a ${n}-copy trial to get them (it ignores the token budgets; the safety stop and the subscription stop still apply).`;
+  }
+  const sample = `last ${e.sampled} ${e.sampled === 1 ? "copy" : "copies"}`;
+  const avg = `average ${n0(e.avg_per_copy.standard)} standard / ${n0(e.avg_per_copy.plain)} total per copy, ${sample}`;
+  const usd = e.avg_per_copy.usd != null ? ` (${usdText(e.avg_per_copy.usd)})` : "";
+  if (!t?.decides || e.fit == null) return `No token budget is set · ${avg}${usd}`;
+  const upTo = e.fit_up_to != null && e.fit_up_to > e.fit ? ` (up to ${n0(e.fit_up_to)})` : "";
+  return `About ${n0(e.fit)} copies fit in this budget${upTo} · this selection has ${copies} · ${avg}${usd}`;
+}
+
+// usedLeftText: a budget's used and left (R6); never a negative left after an overshoot.
+export function usedLeftText(b?: AICBudgetUse | null): string {
+  if (!b || !b.budget) return `off · ${n0(b?.used?.standard)} used`;
+  const left = Math.max(b.left ?? b.budget - b.used.standard, 0);
+  return `${n0(b.used.standard)} of ${n0(b.budget)} used · ${n0(left)} left`;
+}
+
+// subscriptionText: the account's latest utilisation (R7).
+export function subscriptionText(s?: AICSubscription | null): string {
+  if (!s || (s.five_hour_pct == null && s.seven_day_pct == null)) return "no subscription figures";
+  const p = (v?: number | null) => (v == null ? "?" : `${Math.round(v)}%`);
+  return `Subscription ${p(s.five_hour_pct)} (5 h) · ${p(s.seven_day_pct)} (7 days)`;
+}
+
+const PAUSED: Record<string, string> = {
+  tokens_run: "this run's token budget is used up",
+  tokens_day: "today's token budget is used up",
+  subscription: "the AI subscription is at its limit",
+  ai_limit: "the daily safety stop or the AI limit was reached",
+  person: "paused by a person",
+};
+// pausedReasonText: why a job paused, in words.
+export function pausedReasonText(r?: string | null): string {
+  if (!r) return "";
+  return PAUSED[r] ?? r.split("_").join(" ");
+}
+
+// summaryLines: the job's token summary (R9, R12).
+export function summaryLines(s?: AICTokenSummary | null): string[] {
+  if (!s) return [];
+  const out = [
+    `Per side: ${s.per_side ? fmtTokens(s.per_side) : "none yet"} · per copy: ${s.per_copy ? fmtTokens(s.per_copy) : "none yet"}`,
+  ];
+  if (s.total) out.push(`Total: ${fmtTokens(s.total)} · ${usdText(s.total.usd)}`);
+  for (const m of s.by_model ?? []) out.push(`${m.model}: ${fmtTokens(m)} in ${m.jobs} AI calls · ${usdText(m.usd)}`);
+  out.push(`Sides that needed the larger model: ${s.escalated_sides ?? 0}`);
+  out.push(s.approved && s.per_approved
+    ? `Per reading you approved: ${fmtTokens(s.per_approved)} (${s.approved} approved)`
+    : "Per reading you approved: none approved yet");
+  if (s.no_figures_jobs) out.push(`No figures: ${s.no_figures_jobs} AI calls on ${s.no_figures_sides ?? 0} sides saved no tokens (counted as 0)`);
+  return out;
 }
