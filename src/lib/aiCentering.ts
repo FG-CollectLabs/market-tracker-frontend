@@ -1,4 +1,4 @@
-import type { AICenteringPrep, AICenteringState, AISideState, GradeOdds, OutlineScopeKey } from "./api";
+import type { AICPhotoCheck, AICenteringPrep, AICenteringState, AISideState, GradeOdds, OutlineScopeKey } from "./api";
 
 // AI centering (collectibles-hq#46): the pure parts of the board's dialog,
 // progress and review, kept out of the components so they can be tested.
@@ -63,4 +63,26 @@ export function reasonText(r: string): string {
   const [base, edge] = r.split(":");
   const t = REASONS[base] ?? base.replace(/_/g, " ");
   return edge ? `${t} (${edge})` : t;
+}
+
+// ---- the photo check in the confirm box (collectibles-hq#299 R9, R11) ----
+
+// photoCheckLine: "N copies: A to run, B without both sides, C poor photos" ("" when there's no check).
+export function photoCheckLine(pc?: AICPhotoCheck | null): string {
+  if (!pc || pc.unavailable) return "";
+  const nc = pc.not_checked.count;
+  const without = `${pc.without_both_sides.count} without both sides`;
+  const poor = `${pc.poor.count} poor photos`;
+  if (pc.skip) {
+    return `${pc.copies} copies: ${pc.to_run.count} to run, ${without}, ${poor}${nc ? ` (${nc} not checked, they run)` : ""}`;
+  }
+  return `${pc.copies} copies: ${pc.to_run.count} to run, would skip ${without} and ${poor}${nc ? ` (${nc} not checked)` : ""} · skipping is off: all run`;
+}
+
+// toggleInclude: the include list with one copy added or taken out (sorted, unique, a new array).
+export function toggleInclude(include: number[], id: number): number[] {
+  const set = new Set(include);
+  if (set.has(id)) set.delete(id);
+  else set.add(id);
+  return [...set].sort((a, b) => a - b);
 }

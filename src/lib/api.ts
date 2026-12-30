@@ -5867,7 +5867,22 @@ export type AICenteringPrecision = "first_pass" | "precise";
 export interface AICenteringOptions {
   skip_confirmed: boolean; skip_past_max_bid: boolean; limit?: number | null;
   result_mode: AICenteringResultMode; precision: AICenteringPrecision;
+  /** collectibles-hq#299: copies the photo check would skip that the person includes anyway (this job only) */
+  include?: number[];
 }
+// collectibles-hq#299: the pre-grader's photo check (a script, no AI) in prepare's answer
+export interface AICPhotoCheckEntry {
+  copy_id: number; result?: string; reasons?: string[]; included?: boolean;
+  source?: string; listing_id?: string; title?: string; // added by the tracker
+}
+export interface AICPhotoCheckGroup { count: number; would_skip?: boolean; copies: AICPhotoCheckEntry[] }
+export interface AICPhotoCheck {
+  enabled: boolean; skip: boolean; check_version: string; threshold_stamp: string; copies: number;
+  to_run: AICPhotoCheckGroup; without_both_sides: AICPhotoCheckGroup; poor: AICPhotoCheckGroup; not_checked: AICPhotoCheckGroup;
+  included: number[]; unavailable: string;
+}
+/** a copy's photo check, on the photo-inspection status with photo_check=1 (no screen uses it yet) */
+export interface PhotoCheckStatus { result: string; reasons: string[]; pairing?: string; check_version?: string; threshold_stamp?: string }
 export interface AICenteringBudget { daily_cap: number; used_today: number; left: number; app_used_today?: number; app_cap?: number }
 export interface AICenteringItemIn { copy_id: number; side: OutlineSideName; ends_at?: string; source?: string; listing_id?: string }
 export interface AICenteringPrep {
@@ -5878,6 +5893,7 @@ export interface AICenteringPrep {
   budget: AICenteringBudget; would_exceed: boolean;
   paused?: { purpose: boolean; automatic: boolean };
   apply_enabled?: boolean; token?: string; expires_at?: string;
+  photo_check?: AICPhotoCheck;
 }
 export interface AICenteringJob {
   id: number; purpose: string; state: "running" | "paused" | "done" | "cancelled"; paused_reason?: string | null;
@@ -5971,6 +5987,7 @@ export type PIDecision = "pass" | "keep_bidding";
 export interface PIListingStatus {
   copy_id: number; inspection_id?: number; final_verdict?: PIVerdict | null; headline?: string | null;
   created_at?: string; current?: boolean; decision?: PIDecision | string | null;
+  photo_check?: PhotoCheckStatus; // only when asked with photo_check=1 (collectibles-hq#299)
 }
 export interface PISettings {
   paused: boolean; daily_cap: number; used_today?: number | null; left?: number | null;
