@@ -6,7 +6,7 @@ import {
   type AICenteringStatus, type AICPhotoCheck, type OutlineScopeKey,
 } from "../lib/api";
 import {
-  estimateText, fmtTokens, pausedReasonText, photoCheckLine, PROGRESS_STATES, progressCounts, reasonText, STATE_LABEL, subscriptionText,
+  estimateText, firstNofM, fmtTokens, pausedReasonText, startBlock, photoCheckLine, PROGRESS_STATES, progressCounts, reasonText, STATE_LABEL, subscriptionText,
   summaryLines, toggleInclude, tokenEstimateText, usedLeftText,
 } from "../lib/aiCentering";
 import { GRADING_URL } from "../lib/gradingApp";
@@ -19,7 +19,6 @@ import { announceOddsRefreshed } from "../lib/useOddsReload";
 // through what the AI changed (approve, reject, edit). No AI runs from here
 // without a click on Start.
 
-const MAX_LISTINGS = 500;
 const DEFAULTS: AICenteringOptions = { skip_confirmed: true, skip_past_max_bid: false, limit: null, result_mode: "propose", precision: "first_pass" };
 const SKIPPED: Record<string, string> = {
   no_copy: "not on the pre-grader", confirmed: "already confirmed by a person", past_max_bid: "past max bid", no_outline: "no outline",
@@ -61,8 +60,7 @@ export function AICenteringButton({ listings, label }: { listings: OutlineScopeK
   const paused = status?.purpose_mode === "paused";
   const n = listings.length;
   const why = paused ? "AI centering is paused on the pre-grader (Settings › AI jobs): it runs only when set to run."
-    : n > MAX_LISTINGS ? `At most ${MAX_LISTINGS} cards at a time: filter the board down first.`
-      : n === 0 ? "No pre-graded cards in this view." : "";
+    : n === 0 ? "No pre-graded cards in this view." : "";
   return (
     <span className="inline-flex items-center gap-1.5">
       <button disabled={!!why} onClick={() => setOpen("dialog")} title={why || "Correct this view's outlines (as filtered) with the AI: shows the count and cost before anything starts"}
@@ -122,6 +120,10 @@ export function AICenteringDialog({ listings, summary, onClose, onStarted }: {
   };
   const skipped = Object.entries(prep?.counts.skipped ?? {}).filter(([, v]) => v > 0);
   const tk = prep?.tokens; // collectibles-hq#300 (absent from an older pre-grader)
+  // collectibles-hq#301 R14: the job covers the first N of the view's M copies (run order)
+  const nm = prep ? firstNofM(prep, listings.length) : null;
+  // #300's day budget used up or the subscription at its stop: Start would be refused
+  const block = startBlock(tk, !!opts.trial);
   return (
     <div className="mx-auto max-w-xl rounded border border-gray-800 bg-gray-900 p-4 space-y-3">
       <h2 className="text-base text-gray-100">AI centering</h2>
@@ -131,7 +133,7 @@ export function AICenteringDialog({ listings, summary, onClose, onStarted }: {
         <label className="flex items-center gap-2"><input type="checkbox" checked={opts.skip_past_max_bid} onChange={(e) => set("skip_past_max_bid", e.target.checked)} />Skip auctions already past max bid</label>
         <label className="flex items-center gap-2">Limit to the first
           <input type="number" min={1} value={opts.limit ?? ""} placeholder="all" onChange={(e) => set("limit", e.target.value ? Math.max(1, Number(e.target.value)) : null)}
-            className="w-20 rounded border border-gray-700 bg-gray-950 px-1 py-0.5" />cards, ending soonest</label>
+            className="w-20 rounded border border-gray-700 bg-gray-950 px-1 py-0.5" />cards, in run order (ending soonest, hunted, tier)</label>
         <div className="flex items-center gap-3">Result
           <label className="flex items-center gap-1"><input type="radio" checked={opts.result_mode === "propose"} onChange={() => set("result_mode", "propose")} />Propose only</label>
           <label className={`flex items-center gap-1 ${applyOK ? "" : "opacity-40"}`} title={applyOK ? "Saves the outline when it passes every check (you still review it)" : "Apply is off until the benchmark is approved"}>
@@ -168,14 +170,16 @@ export function AICenteringDialog({ listings, summary, onClose, onStarted }: {
         {prep ? estimateText(tk?.decides ? { ...prep, would_exceed: false } : prep) : err ? "" : "Counting…"}
         {skipped.length > 0 && <div className="mt-1 text-gray-500">Skipped: {skipped.map(([k, v]) => `${v} ${SKIPPED[k] ?? k}`).join(" · ")}</div>}
         {prep?.paused?.purpose && <div className="mt-1 text-amber-300">AI centering is paused on the pre-grader: it won't start.</div>}
+        {nm && nm.n < nm.m && <div className="mt-1 text-gray-200">This run covers the first {nm.n} of {nm.m} copies in this view, in run order (ending soonest, hunted, tier).</div>}
       </div>
       {prep?.photo_check && photoCheckLine(prep.photo_check) && (
         <PhotoCheckBox pc={prep.photo_check} include={opts.include ?? []} onToggle={(id) => set("include", toggleInclude(opts.include ?? [], id))} />
       )}
+      {block && <p className="text-xs text-amber-300">{errText(new AICenteringError(409, block, ""))}</p>}
       {err && <p className="text-xs text-red-300">{err}</p>}
       <div className="flex justify-end gap-2">
         <button onClick={onClose} className="px-3 py-1 rounded border border-gray-700 text-gray-300">Cancel</button>
-        <button onClick={start} disabled={busy || !prep?.token || prep.counts.sides === 0 || !!prep.paused?.purpose}
+        <button onClick={start} disabled={busy || !prep?.token || prep.counts.sides === 0 || !!prep.paused?.purpose || !!block}
           className="px-3 py-1 rounded border border-violet-700 bg-violet-900/40 text-violet-100 disabled:opacity-40">
           Start{prep ? ` (${prep.counts.sides} sides)` : ""}
         </button>

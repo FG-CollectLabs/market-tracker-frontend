@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { OutlineFilter, OutlineScope, outlineMatches, type OutlineFilterValue } from "./OutlineCheck";
+import { aiRunOrder } from "../lib/rawFinds";
 import { Link, useSearchParams } from "react-router-dom";
 import { fetchHunting, huntTCGplayer, scanHunting, setHunting, type HitReview, type HuntingBoard as Board, type HuntingCopy } from "../lib/api";
 import { Spinner, ErrorMsg } from "./Spinner";
@@ -223,7 +224,9 @@ export default function HuntingBoard() {
         {toAITCG.length > 0 && <ChainCheck listingIds={toAITCG} source="tcgplayer" label="TCGplayer" compact />}
         <AIReady listingIds={readyTCG} source="tcgplayer" label="TCGplayer AI check ready" />
         <OutlineFilter value={outlineF} onChange={setOutlineF} />
-        <OutlineScope label="Hunting" onDone={load} listings={shown.filter((x) => x.grade_odds).map((x) => ({ source: x.source, listing_id: x.listing_id }))} />
+        <OutlineScope ai label="Hunting" onDone={load} listings={aiRunOrder(shown.filter((x) => x.grade_odds), (x) => ({
+          auction: x.marketplace === "auction", endsAt: x.ends_at, hunting: true, tier: x.tier, copyId: x.grade_odds?.copy_id, listingId: x.listing_id,
+        })).map((x) => ({ source: x.source, listing_id: x.listing_id }))} />
         <span className="text-gray-500">{shown.length} copies{b.truncated ? " (capped)" : ""}</span>
       </div>
 

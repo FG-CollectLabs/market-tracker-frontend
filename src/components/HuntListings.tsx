@@ -1,5 +1,6 @@
 import { AutoMore, CheckAll } from "./BoardTools";
 import { OutlineFilter, OutlineScope, outlineMatches, type OutlineFilterValue } from "./OutlineCheck";
+import { aiRunOrder } from "../lib/rawFinds";
 import { useOddsRefreshing } from "../lib/useOddsReload";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -144,7 +145,9 @@ export default function HuntListings({ seller, setSeller }: { seller: string; se
             <ColumnPicker cols={cols} />
             <CheckAll listingIds={rows.filter((l) => !l.grade_odds && (l.image_count == null || l.image_count >= 2)).map((l) => l.listing_id)} />
             <OutlineFilter value={outlineF} onChange={setOutlineF} />
-            <OutlineScope label="Hunt list" listings={rows.filter((l) => l.grade_odds).map((l) => ({ source: "ebay", listing_id: l.listing_id }))} />
+            <OutlineScope ai label="Hunt list" listings={aiRunOrder(rows.filter((l) => l.grade_odds), (l) => ({
+              auction: l.kind === "auction", endsAt: l.ends_at, hunting: l.hunting, tier: l.tier, copyId: l.grade_odds?.copy_id, listingId: l.listing_id,
+            })).map((l) => ({ source: "ebay", listing_id: l.listing_id }))} />
           </div>
 
           {rows.length === 0 ? <p className="text-sm text-gray-500">Nothing matches right now.</p> : (
