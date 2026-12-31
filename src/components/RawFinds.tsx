@@ -11,6 +11,8 @@ import ActionCell, { ExplainChip, ShowFilter, countShows, showOf, type Show } fr
 import { ItemNumber } from "./BidCells";
 import { useOddsReload } from "../lib/useOddsReload";
 import SellerLink from "./SellerLink";
+import { defaultSort, fmtRoc, isRocSort, loadLimit, rocFilter, saveLimit, sortRows, type Limit, type RocSort } from "../lib/returnOnCash";
+import { HiddenLine, LimitSelect, ThinTag } from "./RocBits";
 
 // Raw finds: every Raw to grade hit on the watchlist, from any eBay seller,
 // in one list ranked by how much better the copy measures than the card's
@@ -22,7 +24,7 @@ const PAGE = 150;
 const DAY = 864e5;
 
 type Row = { item: WatchItem; h: TargetHit };
-type Sort = "lift" | "best_ev" | "ending" | "under";
+type Sort = "lift" | "best_ev" | "ending" | "under" | RocSort;
 type Ending = "" | "24h" | "48h" | "week";
 type Measured = "" | "measured" | "above5" | "above15" | "above30" | "unmeasured";
 
@@ -48,7 +50,11 @@ function endsIn(iso?: string) {
 export default function RawFinds() {
   const [items, setItems] = useState<WatchItem[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [sort, setSort] = useState<Sort>("lift");
+  const [sort, setSort] = useState<Sort>(() => defaultSort(loadLimit()));
+  const [limit, setLimitState] = useState<Limit>(loadLimit);
+  const setLimit = (l: Limit) => { saveLimit(l); setLimitState(l); setSort(defaultSort(l)); };
+  const [includeThin, setIncludeThin] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const [ending, setEnding] = useState<Ending>("");
   const [measured, setMeasured] = useState<Measured>("above15");
   const [evPos, setEvPos] = useState(true);
@@ -100,13 +106,19 @@ export default function RawFinds() {
   const counts = useMemo(() => countShows(base, (r) => reviewOf(r.h)), [base, rv]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [outlineF, setOutlineF] = useState<OutlineFilterValue>("");
-  const rows = useMemo(() => {
+  const { rows, hiddenCount } = useMemo(() => {
     const out = base.filter((r) => (show === "all" || showOf(reviewOf(r.h)) === show) && outlineMatches(r.h.grade_odds, outlineF));
+    if (sort === "roc" || sort === "roc30" || sort === "profit" || sort === "return") {
+      const sorted = sortRows(out, (r) => r.h.profit, sort);
+      if (!isRocSort(sort) || showAll) return { rows: sorted, hiddenCount: 0 };
+      const f = rocFilter(sorted, (r) => r.h.profit, includeThin);
+      return { rows: f.shown, hiddenCount: f.hiddenCount };
+    }
     const end = (h: TargetHit) => (h.kind === "auction" && h.ends_at ? new Date(h.ends_at).getTime() : Infinity);
     const val = (r: Row) => sort === "lift" ? lift(r.h) : sort === "best_ev" ? bestEv(r.h) : sort === "under" ? (r.h.max_cents - r.h.all_in_cents) / Math.max(1, r.h.max_cents) : null;
-    return [...out].sort((a, b) => sort === "ending" ? end(a.h) - end(b.h) : (val(b) ?? -Infinity) - (val(a) ?? -Infinity));
-  }, [base, show, rv, sort, outlineF]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => setShown(PAGE), [sort, ending, measured, evPos, aiOnly, show, outlineF]);
+    return { rows: [...out].sort((a, b) => sort === "ending" ? end(a.h) - end(b.h) : (val(b) ?? -Infinity) - (val(a) ?? -Infinity)), hiddenCount: 0 };
+  }, [base, show, rv, sort, outlineF, showAll, includeThin]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setShown(PAGE), [sort, ending, measured, evPos, aiOnly, show, outlineF, showAll, includeThin]);
 
   if (err) return <ErrorMsg msg={err} />;
   if (!items) return <div className="text-sm text-gray-500 flex items-center gap-2"><Spinner /> Loading the watchlist…</div>;
@@ -143,8 +155,10 @@ export default function RawFinds() {
           <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className={sel}>
             <option value="lift">Odds above the gem rate</option><option value="best_ev">Best grading EV</option>
             <option value="under">Furthest under your max</option><option value="ending">Ending soonest</option>
+            <option value="profit">Profit per card</option><option value="return">Return</option><option value="roc">Return on cash</option><option value="roc30">Return on cash / 30 days</option>
           </select>
         </label>
+        <LimitSelect value={limit} onChange={setLimit} />
         <ShowFilter show={show} setShow={setShow} counts={counts} />
         <span className="text-gray-500 tabular-nums">{rows.length} copies</span>
             <CheckAll listingIds={rows.filter(({ h }) => !h.grade_odds && (h.image_count == null || h.image_count >= 2)).map(({ h }) => h.listing_id)} />
@@ -152,6 +166,7 @@ export default function RawFinds() {
             <OutlineScope label="Raw finds" listings={rows.filter(({ h }) => h.grade_odds).map(({ h }) => ({ source: "ebay", listing_id: h.listing_id }))} />
       </div>
 
+      {isRocSort(sort) && <HiddenLine hidden={hiddenCount} showAll={showAll} setShowAll={setShowAll} includeThin={includeThin} setIncludeThin={setIncludeThin} />}
       {rows.length === 0 ? <p className="text-sm text-gray-500">Nothing matches right now.</p> : (
         <div className="overflow-x-auto rounded-lg border border-gray-800 bg-gray-900">
           <table className="w-full text-xs">
@@ -167,6 +182,10 @@ export default function RawFinds() {
                 <th className="py-2 px-2 font-medium">Pre-grade</th>
                 <th className="py-2 px-2 font-medium text-right">PSA EV</th>
                 <th className="py-2 px-2 font-medium text-right">CGC</th>
+                <th className="py-2 px-2 font-medium text-right" title="PSA profit per graded copy at this copy's price, after the money tied up">Profit</th>
+                <th className="py-2 px-2 font-medium text-right" title="Profit ÷ total cost">Return</th>
+                <th className="py-2 px-2 font-medium text-right" title="Profit ÷ average cash tied up (the fee counts from when it's billed)">Return on cash</th>
+                <th className="py-2 px-2 font-medium text-right" title="Return on cash ÷ (all days ÷ 30)">Per 30 days</th>
                 <th className="py-2 px-3 font-medium text-right" title="Projected: the EVs when the slab is back from the grader and sold, on the card's release curve (expected declines, plus the rises the forecast backtest backs: IR PSA grades from month 6). Today's are in PSA EV / CGC; suggested bids never count a rise.">At sale</th>
               </tr>
             </thead>
@@ -216,6 +235,10 @@ export default function RawFinds() {
                     </td>
                     <td className="py-1.5 px-2 text-right"><AdjEVCell ev={h.adj_ev} /></td>
                     <td className="py-1.5 px-2 text-right"><CGCCell ev={h.adj_ev} /></td>
+                    <td className="py-1.5 px-2 text-right tabular-nums" title={h.profit?.missing ? `missing ${h.profit.missing}` : undefined}>{usd(h.profit?.profit_cents)}</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums">{h.profit?.return == null ? "–" : `${Math.round(h.profit.return * 100)}%`}</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums whitespace-nowrap">{fmtRoc(h.profit?.return_on_cash)}<ThinTag g={h.profit} /></td>
+                    <td className="py-1.5 px-2 text-right tabular-nums">{fmtRoc(h.profit?.return_on_cash_30d)}</td>
                     <td className="py-1.5 px-3 text-right"><AtSaleCell ev={h.adj_ev} /></td>
                   </tr>
                 );

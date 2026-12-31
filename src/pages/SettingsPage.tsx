@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { settingsDiff } from "../lib/settingsDiff";
 import { fetchSettings, saveSettings, SEALED_KIND_LABEL, type SealedKind, type AnalysisSettings, type Grader, type ServiceTier, type SnipeRules, type CCRules, type GradeProfitRules, type SalesDropRules, type NoDataRules, type TierRule, type SellFees } from "../lib/api";
 import { DEFAULT_GRADE_PROFIT, gradeProfitError } from "../lib/gradeProfit";
+import { fetchGradeProfit, type Billed, type BilledWhen, type ProfitCard, type SCashRule } from "../lib/api";
 import { sellFees, sellFeesError } from "../lib/sellFees";
 import { DEFAULT_SALES_DROP, salesDropError } from "../lib/salesDrop";
 import { noDataError, noDataRules } from "../lib/noData";
@@ -22,6 +23,30 @@ function Money({ cents, onChange, w = "w-20" }: { cents: number; onChange: (c: n
       $<input type="number" min={0} step={0.01} value={+(cents / 100).toFixed(2)} className={`${inputCls} ${w}`}
         onChange={(e) => onChange(Math.round((Number(e.target.value) || 0) * 100))} />
     </span>
+  );
+}
+
+// The cards "S: works my cash" would move, from the watchlist's profit board
+// (the rule is off: preview only).
+function SCashPreview() {
+  const [cards, setCards] = useState<ProfitCard[] | null>(null);
+  const [err, setErr] = useState("");
+  const load = () => {
+    setErr("");
+    fetchGradeProfit("cash", "single")
+      .then((b) => setCards(b.cards.filter((c) => c.profit.s_cash_preview)))
+      .catch((e: unknown) => setErr(String(e instanceof Error ? e.message : e)));
+  };
+  return (
+    <div className="py-2 text-sm">
+      <button className="text-xs underline text-gray-400" onClick={load}>Show the watchlist cards it would move</button>
+      {err && <span className="text-xs text-red-400 ml-2">{err}</span>}
+      {cards && (cards.length === 0 ? <p className="text-xs text-gray-500">None would move.</p> : (
+        <ul className="text-xs text-gray-300 mt-1">
+          {cards.map((c) => <li key={c.display_key}>{c.name} #{c.number}: {c.profit.s_cash_preview?.from || "no tier"} → {c.profit.s_cash_preview?.to}</li>)}
+        </ul>
+      ))}
+    </div>
   );
 }
 
@@ -161,6 +186,9 @@ export default function SettingsPage() {
   const gp: GradeProfitRules = { ...DEFAULT_GRADE_PROFIT, ...(s?.grade_profit ?? {}) };
   const setGP = (patch: Partial<GradeProfitRules>) => set({ grade_profit: { ...gp, ...patch } });
   const setRule = (k: "tier_s" | "tier_a" | "tier_b" | "tier_c", patch: Partial<TierRule>) => setGP({ [k]: { ...gp[k], ...patch } });
+  const bw: BilledWhen = { ...DEFAULT_GRADE_PROFIT.billed_when!, ...(gp.billed_when ?? {}) };
+  const sc: SCashRule = { ...DEFAULT_GRADE_PROFIT.tier_s_cash!, ...(gp.tier_s_cash ?? {}) };
+  const setSC = (patch: Partial<SCashRule>) => setGP({ tier_s_cash: { ...sc, ...patch } });
 
   const fees = sellFees(s?.sell_venues);
   const setFees = (patch: Partial<SellFees>) => set({ sell_venues: { ...(s?.sell_venues ?? {}), ...fees, ...patch } });
@@ -568,6 +596,26 @@ export default function SettingsPage() {
         <Field label="Weekly-sale window" hint="weeks of PSA 10 sales counted for 'sells at least once a week'">
           <input type="number" min={1} max={52} value={gp.weekly_sale_weeks} className={`${inputCls} w-20`} onChange={(e) => setGP({ weekly_sale_weeks: Math.floor(Number(e.target.value) || 0) })} />
         </Field>
+        <Field label="Selling days" hint="from graded to paid (0 to 90); the grading EV boards keep 14">
+          <input type="number" min={0} max={90} value={gp.selling_days ?? 14} className={`${inputCls} w-20`}
+            onChange={(e) => setGP({ selling_days: Math.floor(Number(e.target.value) || 0) })} />
+        </Field>
+        {([["psa_direct", "PSA direct"], ["psa_fanatics", "PSA via Fanatics"], ["cgc_direct", "CGC direct"], ["cgc_fanatics", "CGC via Fanatics"]] as const).map(([k, label]) => (
+          <Field key={k} label={`Fee billed: ${label}`} hint="money tied up counts the fee only from when it's billed">
+            <select value={bw[k]} className="bg-gray-950 border border-gray-700 rounded px-1 text-gray-200"
+              onChange={(e) => setGP({ billed_when: { ...bw, [k]: e.target.value as Billed } })}>
+              <option value="sent">When sent</option>
+              <option value="graded">When graded</option>
+            </select>
+          </Field>
+        ))}
+        <Field label="Return-on-cash sort: minimum profit" hint="sorting by return on cash hides cards under this profit, and cards that lose money if 10s drop by the stress test">
+          <Money cents={gp.roc_min_profit_cents ?? 1000} onChange={(v) => setGP({ roc_min_profit_cents: v })} />
+        </Field>
+        <Field label="Thin data under" hint="fewer 10 sales than this in 90 days (or no graded copies of its own): tagged thin data, left out of the return-on-cash sort">
+          <input type="number" min={0} value={gp.thin_sales_under ?? 10} className={`${inputCls} w-20`}
+            onChange={(e) => setGP({ thin_sales_under: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
+        </Field>
         {(["tier_s", "tier_a", "tier_b", "tier_c"] as const).map((k) => (
           <Field key={k} label={`Tier ${k.slice(-1).toUpperCase()}`} hint="profit, return, chance of 10, graded copies and confidence it needs (profit always above $0)">
             <span className="inline-flex flex-wrap items-center gap-1 justify-end">
@@ -586,6 +634,18 @@ export default function SettingsPage() {
             </span>
           </Field>
         ))}
+        <Field label="S: works my cash" hint="a second way to S: profit, return on cash, chance of 10, graded copies, and still profitable if 10s drop. Off: suggestions don't change; the cards it would move are listed">
+          <span className="inline-flex flex-wrap items-center gap-1 justify-end">
+            <label className="text-xs text-gray-400"><input type="checkbox" checked={sc.on} onChange={(e) => setSC({ on: e.target.checked })} /> on</label>
+            <Money cents={sc.min_profit_cents} onChange={(v) => setSC({ min_profit_cents: v })} />
+            <span title="return on cash"><Pct value={sc.min_return_on_cash} onChange={(v) => setSC({ min_return_on_cash: v })} /></span>
+            <span title="chance of 10"><Pct value={sc.min_chance} onChange={(v) => setSC({ min_chance: v })} /></span>
+            <input type="number" min={0} title="graded copies" value={sc.min_graded} className={`${inputCls} w-16`}
+              onChange={(e) => setSC({ min_graded: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
+            <label className="text-xs text-gray-400"><input type="checkbox" checked={sc.need_stress} onChange={(e) => setSC({ need_stress: e.target.checked })} /> profitable if 10s drop</label>
+          </span>
+        </Field>
+        {!sc.on && <SCashPreview />}
         {([["cash_graded_avenue", "Cash: slab sells on"], ["cash_raw_avenue", "Cash: rejects resell on"], ["fancash_graded_avenue", "FanCash: slab sells on"], ["fancash_raw_avenue", "FanCash: rejects resell on"]] as const).map(([k, label]) => (
           <Field key={k} label={label} hint="a Sell avenues key: its fees set the selling fee and the reject's raw resale">
             <input type="text" value={gp[k]} className={`${inputCls} w-40 text-left`} onChange={(e) => setGP({ [k]: e.target.value.trim() })} />

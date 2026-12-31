@@ -17,6 +17,7 @@ import ActionCell, { ExplainChip } from "./ActionCell";
 import { PhotoCheckCell } from "./PhotoInspection";
 import { psa10Explain } from "../lib/psa10Explain";
 import { oddsMetaText } from "../lib/oddsMeta";
+import { fmtRoc, thinText } from "../lib/returnOnCash";
 
 // The columns a raw-listing board can show (Consigner board, Hunt list),
 // each table picking its default set and order; the Columns menu changes them.
@@ -362,6 +363,23 @@ export const LISTING_COLS: ListingCol[] = [
   },
   { id: "flip_now", label: "Flip now", title: "Grade now, sell when it's back: ROI at this cost", th: "text-right", td: (l) => <span className={l.flip_now && l.flip_now.roi > 0 ? "text-gray-200" : "text-red-300"}>{l.flip_now ? pct(l.flip_now.roi) : "–"}</span> },
   { id: "if_ten", label: "If it 10s", title: "Grade later and it comes back a 10: profit", th: "text-right", td: (l) => <span className="text-gray-300">{usd(l.if_ten_profit_cents)}</span> },
+  {
+    id: "profit", label: "Profit", th: "text-right",
+    title: "Profit per graded copy at this copy's cost (PSA; this copy's odds, else the card's adjusted rate), after the money tied up",
+    td: (l) => <span className={l.profit?.profit_cents == null ? "text-gray-600" : l.profit.profit_cents < 0 ? "text-red-300" : "text-gray-200"} title={l.profit?.missing ? `missing ${l.profit.missing}` : undefined}>{usd(l.profit?.profit_cents)}</span>,
+  },
+  { id: "return", label: "Return", title: "Profit ÷ total cost", th: "text-right", td: (l) => <span className="text-gray-300">{pct(l.profit?.return)}</span> },
+  {
+    id: "roc", label: "Return on cash", th: "text-right",
+    title: "Profit ÷ average cash tied up (the fee counts from when it's billed). \"thin data\": few 10 sales or no graded copies of its own",
+    td: (l) => (
+      <span className="text-gray-200" title={l.profit?.avg_cash_cents != null ? `average cash tied up ${usd(l.profit.avg_cash_cents)}` : undefined}>
+        {fmtRoc(l.profit?.return_on_cash)}
+        {thinText(l.profit) && <span className="ml-1 rounded bg-amber-900/40 px-1 text-[10px] text-amber-300" title={thinText(l.profit)}>thin</span>}
+      </span>
+    ),
+  },
+  { id: "roc30", label: "Per 30 days", title: "Return on cash ÷ (all days ÷ 30)", th: "text-right", td: (l) => <span className="text-gray-300">{fmtRoc(l.profit?.return_on_cash_30d)}</span> },
   { id: "score", label: "Score", title: "Hunt score", th: "text-right", td: (l) => <span className="text-white">{pct(l.score, 1)}</span> },
 ];
 const BY_ID = new Map(LISTING_COLS.map((c) => [c.id, c]));
