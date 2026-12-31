@@ -159,3 +159,23 @@ export function summaryLines(s?: AICTokenSummary | null): string[] {
   if (s.no_figures_jobs) out.push(`No figures: ${s.no_figures_jobs} AI calls on ${s.no_figures_sides ?? 0} sides saved no tokens (counted as 0)`);
   return out;
 }
+
+// "first N of M" (collectibles-hq#301 R14): N = the distinct copies the job will cover (the prepared
+// items, capped at the token budget's fit when a budget decides and it isn't a trial); M = the copies in view.
+export function firstNofM(prep: Pick<AICenteringPrep, "items" | "tokens">, listingCount: number): { n: number; m: number } {
+  const copies = new Set((prep.items ?? []).map((i) => i.copy_id)).size;
+  const t = prep.tokens;
+  const fit = t?.decides && !t.trial ? t.estimate?.fit : null;
+  return { n: fit != null ? Math.min(copies, fit) : copies, m: listingCount };
+}
+
+// Why #300 would refuse Start right now (collectibles-hq#301 R14), so the box blocks it with #300's
+// message: today's token budget used up (not for a trial), or a subscription share at its stop.
+export function startBlock(t: AICTokensPrep | null | undefined, trial: boolean): "" | "day_budget_used" | "subscription_limit" {
+  if (!t) return "";
+  const s = t.subscription;
+  const at = (v?: number | null, stop?: number) => v != null && !!stop && stop > 0 && v >= stop; // already percent (the pre-grader converts)
+  if (s && (at(s.five_hour_pct, s.stop_5h_pct) || at(s.seven_day_pct, s.stop_7d_pct))) return "subscription_limit";
+  if (!trial && t.decides && (t.day_budget ?? 0) > 0 && t.day_left != null && t.day_left <= 0) return "day_budget_used";
+  return "";
+}

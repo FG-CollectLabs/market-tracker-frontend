@@ -2042,7 +2042,14 @@ export interface GradeOdds {
   read_at?: string;
   engine_version?: string;
   measured_at?: string;
+  // collectibles-hq#301 (optional until the tracker ships them): per side, the
+  // pre-grader's doubt flags among the 11 the tracker knows; this week's lines fix
+  doubts?: { front?: string[]; back?: string[] };
+  lines_fix?: LinesFix;
 }
+// A copy's lines fixes this week: the first before-state and the last after-state
+// (adjusted PSA 10 odds, or held back), and the card's gem rate.
+export interface LinesFix { at: string; was_held: boolean; was_p10?: number; now_held: boolean; now_p10?: number; gem?: number }
 export type AICenteringState = "queued" | "running" | "proposed" | "applied" | "needs_me" | "borderline" | "skipped" | "failed" | "cancelled";
 export interface AISideState { ai_state?: AICenteringState | string; ai_reviewed?: boolean }
 
@@ -3815,6 +3822,8 @@ export interface HuntListing {
   review?: HitReview;
   notes?: string[];
   watched?: boolean; // the card is on the watchlist
+  tier?: WatchTier | null; // the card's watchlist tier (collectibles-hq#301, for the AI run order)
+  hunting?: boolean; // the card is hunted
   timing?: CopyTiming;
   item_number?: string; // eBay item number (Gixen, eBay search)
   suggested_bid?: BidSuggestion;
@@ -5458,6 +5467,7 @@ export interface HuntingCopy {
   vs_raw?: number; // all-in ÷ raw market
   review?: HitReview;
   grade_odds?: GradeOdds;
+  tier?: WatchTier | null; // the card's watchlist tier (collectibles-hq#301, for the AI run order)
 }
 
 export interface HuntingBoard {
@@ -5924,6 +5934,7 @@ export interface AICenteringPrep {
   apply_enabled?: boolean; token?: string; expires_at?: string;
   photo_check?: AICPhotoCheck;
   tokens?: AICTokensPrep;
+  view?: { listings: number; copies: number; sent: number }; // collectibles-hq#301: the board's view, and the copies sent (first 500 in run order)
 }
 export interface AICenteringJob {
   id: number; purpose: string; state: "running" | "paused" | "done" | "cancelled"; paused_reason?: string | null;
@@ -5981,6 +5992,29 @@ export function controlAICenteringJob(id: number, action: "pause" | "resume" | "
 }
 export function fetchAICenteringReview(filter: AICenteringFilter, jobId?: number): Promise<{ items: AICenteringReviewItem[]; filter: string }> {
   return aicFetch(`/review?filter=${filter}${jobId ? `&job_id=${jobId}` : ""}`);
+}
+// Raw finds' photo check (collectibles-hq#301 R11): the pre-grader's script check for a whole
+// view, keyed "source:listing_id". An older tracker (no POST) or a failure gives {}: nothing is clean.
+export async function fetchPhotoChecks(listings: OutlineScopeKey[]): Promise<Record<string, PhotoCheckStatus>> {
+  const out: Record<string, PhotoCheckStatus> = {};
+  for (let i = 0; i < listings.length; i += 1000) {
+    const r = await adminFetch<{ listings: Record<string, { photo_check?: PhotoCheckStatus }> }>(`/v1/admin/photo-inspection/status`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ listings: listings.slice(i, i + 1000), photo_check: true }),
+    });
+    for (const [k, v] of Object.entries(r.listings ?? {})) if (v.photo_check) out[k] = v.photo_check;
+  }
+  return out;
+}
+// The last 7 days of lines fixes (collectibles-hq#301 R18); available false before the migration
+// or on an older tracker (404).
+export interface LinesWeek { available: boolean; since?: string; fixed?: number; to_above15?: number }
+export async function fetchLinesWeek(): Promise<LinesWeek> {
+  try {
+    return await adminFetch<LinesWeek>(`/v1/admin/lines-fixes/week`);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return { available: false };
+    throw e;
+  }
 }
 export function fetchAICenteringStatus(): Promise<AICenteringStatus> {
   return aicFetch(`/status`);
